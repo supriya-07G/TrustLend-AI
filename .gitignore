@@ -40,4 +40,5 @@ Thumbs.db
 *.sqlite
 !sample_documents/**
 !models/**/*.csv
+!backend/ml/artifacts/**/*.csv
 sample_documents/__pycache__/
