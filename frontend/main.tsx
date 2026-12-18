@@ -277,15 +277,10 @@ function App() {
                   </small>
                   <h1>
                     {!role ? (
-                      <>
-                        Lending with
-                        <br />
-                        clarity.
-                      </>
+                      <>Lending with clarity.</>
                     ) : borrower ? (
                       <>
-                        Your loans.
-                        <br />
+                        Your loans.{" "}
                         {loan ? "Your payments." : "Your next step."}
                       </>
                     ) : role === "lender" ? (

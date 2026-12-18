@@ -61,7 +61,7 @@ export default function FinanceScene({ role, loans }) {
       >
         <div className="scene" aria-hidden="true">
           <svg viewBox="0 0 768 512" fill="none" stroke="#91ffff">
-            {oversight ? (
+            {role === "lender" || role === "auditor" ? (
               <g>
                 {[32, 50, 38, 72, 92, 125, 167].map((h, i) => (
                   <rect
@@ -90,7 +90,7 @@ export default function FinanceScene({ role, loans }) {
                 />
                 <circle className="spark" cx="416" cy="115" r="9" />
               </g>
-            ) : role === "lender" ? (
+            ) : role === "admin" ? (
               <path
                 className="trace"
                 pathLength="1"
@@ -116,7 +116,22 @@ export default function FinanceScene({ role, loans }) {
                 />
               </g>
             )}
+            <g className="lights" fill="white" stroke="none">
+              {Array.from({ length: 24 }, (_, i) => (
+                <circle
+                  key={i}
+                  r={1 + (i % 3) * 0.55}
+                  cx={30 + ((i * 137) % 700)}
+                  cy={100 + ((i * 71) % 345)}
+                  style={{
+                    animationDelay: -i * 0.53 + "s",
+                    animationDuration: 3 + (i % 4) + "s",
+                  }}
+                />
+              ))}
+            </g>
           </svg>
+          <div className="glint" />
         </div>
         {role && (
           <div className="readout">

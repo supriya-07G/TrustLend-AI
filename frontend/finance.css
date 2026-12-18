@@ -1,15 +1,106 @@
+body {
+  background: #f5f5f3;
+}
 .hero {
-  background:
-    radial-gradient(ellipse at 14% 115%, #064355, transparent 63%), #04172b;
-  padding: clamp(32px, 4vw, 58px);
+  background: #222;
+  padding: 0;
   border-radius: 24px;
-  box-shadow: 0 16px 32px -18px #00375566;
+  box-shadow: 0 12px 32px #21212114;
+}
+.visual {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
+  aspect-ratio: 3/2;
+}
+.scene {
+  position: absolute;
+  inset: 0;
+  background: url("./finance.webp") top left/200% 200%;
+  animation: expose 1s both;
 }
 .intro {
-  width: 53%;
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  padding: 8% 5% 4%;
+  background: linear-gradient(transparent, #111214a6 32%, #101114eb);
+  pointer-events: none;
+}
+.intro button {
+  pointer-events: auto;
 }
 .intro h1 {
-  font-size: clamp(37px, 4.65vw, 66px);
+  margin: 12px 0;
+  animation: reveal 0.85s both;
+}
+.intro p {
+  margin-bottom: 18px;
+  animation: reveal 0.8s 0.14s both;
+}
+.intro button {
+  animation: reveal 0.8s 0.24s both;
+}
+.readout {
+  z-index: 1;
+  pointer-events: none;
+}
+.motion {
+  z-index: 2;
+}
+.lights circle {
+  animation: lift 4s linear infinite;
+}
+.glint {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    113deg,
+    transparent 43%,
+    #93faff29 50%,
+    transparent 57%
+  );
+  animation: glide 5s ease-in-out infinite;
+  mix-blend-mode: screen;
+}
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(22px);
+    filter: blur(6px);
+  }
+}
+@keyframes expose {
+  from {
+    filter: brightness(0.48) saturate(0.2);
+  }
+}
+@keyframes glide {
+  0% {
+    transform: translateX(-80%);
+  }
+  68%,
+  100% {
+    transform: translateX(80%);
+  }
+}
+@keyframes lift {
+  0% {
+    opacity: 0;
+    transform: translateY(45px);
+  }
+  30%,
+  60% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-90px);
+  }
+}
+.intro h1 {
+  font-size: clamp(37px, 4vw, 58px);
   font-weight: 600;
 }
 .intro small {
@@ -19,29 +110,12 @@
   font-size: 12px;
 }
 .intro p {
-  max-width: 390px;
+  max-width: 60%;
   color: #cee1eb;
 }
 .intro button {
   color: #002b39;
   background: #77f2dc;
-}
-.visual {
-  position: absolute;
-  inset: 0 0 0 37%;
-  overflow: hidden;
-  mask-image: linear-gradient(90deg, transparent, #000 36%);
-  container-type: size;
-}
-.scene {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: max(102%, 153cqh);
-  aspect-ratio: 1.5;
-  transform: translate(-50%, -50%);
-  background: url("./finance.webp") top left/200% 200%;
-  animation: focus 2s ease-out both;
 }
 .welcome .scene {
   background-position: right top;
@@ -49,7 +123,7 @@
 .borrower .scene {
   background-position: left bottom;
 }
-.lender .scene {
+.admin .scene {
   background-position: right bottom;
 }
 .scene svg {
@@ -69,7 +143,7 @@
 }
 .trace {
   stroke-dasharray: 1;
-  animation: draw 4s ease-in-out infinite;
+  animation: draw 3s ease-in-out infinite;
 }
 .bar {
   transform-box: fill-box;
@@ -173,12 +247,6 @@ button:focus-visible {
     transform: scaleX(0);
   }
 }
-@keyframes focus {
-  from {
-    transform: translate(-50%, -50%) scale(1.09);
-    opacity: 0.3;
-  }
-}
 @keyframes sweep {
   to {
     stroke-dashoffset: -1;
@@ -218,39 +286,48 @@ button:focus-visible {
     transform: translateY(-7px);
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 860px) {
   .hero {
-    padding: 0 22px 28px;
-  }
-  .visual {
-    position: relative;
-    inset: auto;
-    width: calc(100% + 44px);
-    margin: 0 -22px 6px;
-    aspect-ratio: 1.8;
-    mask-image: linear-gradient(black 74%, transparent);
+    background: white;
+    color: #202323;
   }
   .intro {
-    width: 100%;
+    position: relative;
+    padding: 22px;
+    background: none;
+  }
+  .intro small {
+    color: #006974;
+    font-size: 10px;
+  }
+  .intro h1 {
+    font-size: clamp(28px, 6vw, 40px);
+  }
+  .intro p {
+    color: #505558;
+    max-width: none;
+  }
+  .intro button {
+    background: #006977;
+    color: white;
   }
   .readout {
-    bottom: 17%;
+    bottom: 5%;
     padding: 6px 12px;
     font-size: 11px;
-    right: 6%;
+    right: 5%;
   }
   .readout b {
     font-size: 18px;
-  }
-  .intro small {
-    font-size: 10px;
   }
   .tiles section {
     padding: 14px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .motion {
+  .motion,
+  .glint,
+  .lights {
     display: none;
   }
 }
