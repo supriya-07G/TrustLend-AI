@@ -40,7 +40,7 @@ def inr(amount: Decimal) -> str:
 
 
 def recipient_of(row: LoanApplicationORM) -> dict[str, str]:
-    acc = next((a for a in accounts.ACCOUNTS.values() if a.user_id == row.borrower_id), None)
+    acc = accounts.find_by_user_id(row.borrower_id)
     name = acc.name if acc else row.borrower_id
     business = acc.title if acc else ""
     label = f"{name} ({business})" if business else name
@@ -53,7 +53,7 @@ def payout_of(row: LoanApplicationORM) -> Decimal:
 
 def _lender_session(user: UserContext, authorization: Optional[str]) -> tuple[dict[str, Any], accounts.Account]:
     claims = session_claims(authorization)
-    acc = accounts.ACCOUNTS.get((claims or {}).get("email", ""))
+    acc = accounts.lookup((claims or {}).get("email", ""))
     if not claims or "otp" not in claims.get("amr", []) or not acc or acc.user_id != user.user_id:
         raise HTTPException(status_code=400, detail="Escrow approval needs a portal sign-in (password + email code).")
     return claims, acc

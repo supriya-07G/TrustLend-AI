@@ -6,9 +6,9 @@ import { OtpChallenge, register } from "../../api";
 export function passwordChecks(pw: string, email: string, name: string) {
   const low = pw.toLowerCase();
   const local = email.split("@")[0].toLowerCase();
-  const personal = (local.length >= 4 && low.includes(local)) || name.split(/\s+/).some((p) => p.length >= 4 && low.includes(p.toLowerCase()));
+  const personal = (local.length >= 4 && low.includes(local)) || name.split(/\s+/).some((p) => p.length >= 5 && low.includes(p.toLowerCase()));
   return [
-    { label: "At least 10 characters", ok: pw.length >= 10 },
+    { label: "At least 12 characters", ok: pw.length >= 12 },
     { label: "Upper and lower case letters", ok: /[a-z]/.test(pw) && /[A-Z]/.test(pw) },
     { label: "A number", ok: /\d/.test(pw) },
     { label: "A symbol", ok: /[^A-Za-z0-9]/.test(pw) },

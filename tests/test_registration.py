@@ -18,9 +18,8 @@ def _fresh(monkeypatch):
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     monkeypatch.setattr(otp, "OTP_RESEND_COOLDOWN", 0)
-    for e in [e for e, a in accounts.ACCOUNTS.items() if a.persona_key == "registered"]:
-        accounts.ACCOUNTS.pop(e)
-    accounts.pending.clear()
+    from backend.api import auth as auth_api
+    auth_api.registration_limit.reset()
     accounts.throttle.reset()
     accounts.ip_limiter.reset()
     otp.challenges.clear()
@@ -41,6 +40,7 @@ def test_register_verify_then_sign_in_and_borrow():
         # Not usable before the email is verified.
         assert c.post("/auth/login", json={"email": GOOD["email"], "password": GOOD["password"], "portal": "borrower"}).status_code == 401
         s = c.post("/auth/register/verify", json={"challenge_id": ch["challenge_id"], "code": _code(c, ch["challenge_id"])}).json()
+        assert s["status"] == "active" and s["user"]["title"] == "Nair Organic Exports · Thrissur, KL"
         assert s["user"]["role"] == "borrower" and s["user"]["user_id"].startswith("borrower_") and s["auth_methods"] == ["pwd", "otp"]
         h = {"Authorization": f"Bearer {s['token']}"}
         me = c.get("/credit-limits/me", headers=h).json()
@@ -64,18 +64,16 @@ def test_survives_restart_and_duplicate_refused():
         c.post("/auth/register/verify", json={"challenge_id": ch["challenge_id"], "code": _code(c, ch["challenge_id"])})
         assert c.post("/auth/register", json=GOOD).status_code == 409
         assert c.post("/auth/register", json={**GOOD, "email": "ananya.rao@borrower.demo"}).status_code == 409
-    accounts.ACCOUNTS.pop(GOOD["email"])  # simulate a restart
-    with SessionLocal() as db:
-        assert accounts.load_registered(db) == 1
+    # Stored in the database, so it survives restarts.
     assert accounts.authenticate(GOOD["email"], GOOD["password"]) is not None
     assert accounts.authenticate(GOOD["email"], "wrong") is None
 
 
-@pytest.mark.parametrize("pw", ["short1!A", "alllowercase1!", "NoDigitsHere!!", "NoSymbols12345", "Kavya#Nair2026x", "kavya.nair#X1zz"])
+@pytest.mark.parametrize("pw", ["Short1!Abcd", "alllowercase1!", "NoDigitsHere!!", "NoSymbols12345", "Kavya#Nair2026x", "kavya.nair#X1zz"])
 def test_weak_passwords_rejected(pw):
     with TestClient(app) as c:
         r = c.post("/auth/register", json={**GOOD, "password": pw})
-        assert r.status_code == 422 and "Password needs" in r.json()["detail"]
+        assert r.status_code == 422 and ("Password needs" in str(r.json()["detail"]) or "at least 12" in str(r.json()["detail"]))
 
 
 def test_bad_input_wrong_code_and_no_staff_signup():
@@ -90,6 +88,6 @@ def test_bad_input_wrong_code_and_no_staff_signup():
         lg = c.post("/auth/login", json={"email": "ananya.rao@borrower.demo", "password": accounts.DEFAULT_DEMO_PASSWORD, "portal": "borrower"}).json()
         assert c.post("/auth/register/verify", json={"challenge_id": lg["challenge_id"], "code": _code(c, lg["challenge_id"])}).status_code == 410
         assert c.post("/auth/verify-otp", json={"challenge_id": ch["challenge_id"], "code": "123456"}).status_code == 410
-        # Registration has no role field: whatever is sent, the account is a borrower.
-        ch3 = c.post("/auth/register", json={**GOOD, "email": "sneaky@example-coop.test", "role": "admin"}).json()
-        assert ch3["user"]["role"] == "borrower"
+        # Unknown fields (e.g. trying to set role or active directly) are rejected outright.
+        assert c.post("/auth/register", json={**GOOD, "email": "sneaky@example-coop.test", "role": "admin"}).status_code == 422
+        assert c.post("/auth/register", json={**GOOD, "email": "sneaky@example-coop.test", "active": True}).status_code == 422

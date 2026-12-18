@@ -317,20 +317,3 @@ class PlatformSettingChangeORM(Base):
     changed_by = Column(String(64), nullable=False)
     reason = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
-
-
-class UserAccountORM(Base):
-    """Self-registered portal accounts (borrowers). Password kept only as PBKDF2 salt + hash."""
-
-    __tablename__ = "user_accounts"
-
-    user_id = Column(String(64), primary_key=True)
-    email = Column(String(254), nullable=False, unique=True, index=True)
-    name = Column(String(80), nullable=False)
-    business_name = Column(String(120), nullable=False)
-    city = Column(String(60), nullable=True)
-    role = Column(String(32), nullable=False, default="borrower")
-    password_salt = Column(String(64), nullable=False)
-    password_hash = Column(String(128), nullable=False)
-    email_verified_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
-    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

@@ -20,7 +20,6 @@ from backend.core.logging import configure_logging, correlation_id_ctx
 from backend.db.database import Base, SessionLocal, engine
 from backend.db.schema_sync import add_missing_columns
 from backend.services.platform_settings import load_into_runtime
-from backend.auth.accounts import load_registered
 from backend.document_ai.router import router as document_ai_router
 from backend.ml.registry import model_registry
 
@@ -34,7 +33,6 @@ async def lifespan(_app: FastAPI):
     add_missing_columns(engine)
     with SessionLocal() as db:
         load_into_runtime(db)
-        load_registered(db)
     model_registry.initialize()
     yield
 

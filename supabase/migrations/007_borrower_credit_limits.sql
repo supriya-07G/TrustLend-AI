@@ -1,4 +1,4 @@
--- TrustLend AI - Migration 005: Borrower credit limits + append-only change history
+-- TrustLend AI - Migration 007: Borrower credit limits + append-only change history
 
 CREATE TABLE IF NOT EXISTS borrower_credit_limits (
     borrower_id VARCHAR(64) PRIMARY KEY,
@@ -65,18 +65,6 @@ CREATE POLICY select_setting_changes_staff ON platform_setting_changes FOR SELEC
     (auth.jwt() -> 'app_metadata' ->> 'trustlend_role') IN ('admin', 'auditor')
 );
 
--- Self-registered borrower accounts (demo portal auth). Passwords only as PBKDF2 salt + hash.
-CREATE TABLE IF NOT EXISTS user_accounts (
-    user_id VARCHAR(64) PRIMARY KEY,
-    email VARCHAR(254) NOT NULL UNIQUE,
-    name VARCHAR(80) NOT NULL,
-    business_name VARCHAR(120) NOT NULL,
-    city VARCHAR(60),
-    role VARCHAR(32) NOT NULL DEFAULT 'borrower' CHECK (role = 'borrower'),
-    password_salt VARCHAR(64) NOT NULL,
-    password_hash VARCHAR(128) NOT NULL,
-    email_verified_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-ALTER TABLE user_accounts ENABLE ROW LEVEL SECURITY;
--- No SELECT policy for end users: only the API (service role) reads password hashes.
+-- Business details captured at borrower sign-up (table created in 006_portal_registrations).
+ALTER TABLE portal_registrations ADD COLUMN IF NOT EXISTS business_name VARCHAR(120);
+ALTER TABLE portal_registrations ADD COLUMN IF NOT EXISTS city VARCHAR(60);

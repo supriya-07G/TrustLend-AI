@@ -9,10 +9,8 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
-from backend.auth import accounts, mailer, otp, stepup
+from backend.auth import accounts, mailer, otp, stepup, registration
 from backend.auth.dependencies import get_current_user
-from backend.db.database import get_db
-from sqlalchemy.orm import Session
 from backend.core.config import settings
 from backend.core.schemas import Role, UserContext
 from backend.identity_proof.demo import issue as issue_ed25519, verify as verify_ed25519
@@ -44,26 +42,6 @@ class LoginRequest(BaseModel):
         if not mailer._EMAIL_RE.match(v) or any(c in v for c in "\r\n<>,;\"'"):
             raise ValueError("Enter a valid email address")
         return v
-
-
-class RegisterRequest(BaseModel):
-    name: str = Field(min_length=2, max_length=80)
-    business_name: str = Field(min_length=2, max_length=120)
-    city: Optional[str] = Field(default=None, max_length=60)
-    email: str = Field(min_length=3, max_length=254)
-    password: str = Field(min_length=1, max_length=128)
-
-    _valid_email = field_validator("email")(LoginRequest._valid_email.__func__)
-
-    @field_validator("name", "business_name", "city")
-    @classmethod
-    def _clean_text(cls, v: Optional[str]) -> Optional[str]:
-        if v is None:
-            return v
-        v = " ".join(v.split())
-        if any(c in v for c in "<>{}\\\r\n\t") or any(ord(c) < 32 for c in v):
-            raise ValueError("Use letters, numbers and basic punctuation only")
-        return v or None
 
 
 class VerifyRequest(BaseModel):
@@ -177,6 +155,83 @@ def list_portals() -> dict[str, Any]:
     }
 
 
+registration_limit = accounts.IpLimiter(limit=15, window=300)
+
+
+class RegisterRequest(LoginRequest):
+    """Any portal may register. Borrowers are active once the email code is verified;
+    lender, auditor and admin requests stay pending until an operator approves the role."""
+    portal: Literal["borrower", "lender", "auditor", "admin"] = "borrower"
+    name: str = Field(min_length=2, max_length=80)
+    password: str = Field(min_length=12, max_length=128)
+    business_name: Optional[str] = Field(default=None, max_length=120)
+    city: Optional[str] = Field(default=None, max_length=60)
+    model_config = {"extra": "forbid"}
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, name: str) -> str:
+        name = " ".join(name.split())
+        if len(name) < 2 or not name.isprintable() or any(c in name for c in "<>{}\\"):
+            raise ValueError("Enter your full name")
+        return name
+
+    @field_validator("business_name", "city")
+    @classmethod
+    def _clean_text(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        v = " ".join(v.split())
+        if not v.isprintable() or any(c in v for c in "<>{}\\"):
+            raise ValueError("Use letters, numbers and basic punctuation only")
+        return v or None
+
+
+@router.post("/register")
+def register(body: RegisterRequest, request: Request) -> dict[str, Any]:
+    _require_demo_login()
+    if not REGISTRATION_OPEN:
+        raise HTTPException(status_code=403, detail="Self-registration is turned off. Ask your lender for an invite.")
+    ip = _client_ip(request)
+    _guard(body.email, ip)
+    if registration_limit.blocked_for(ip):
+        raise HTTPException(429, "Too many registration requests. Try again later.")
+    registration_limit.fail(ip)
+    if body.password == accounts.DEFAULT_DEMO_PASSWORD:
+        raise HTTPException(422, "Choose a unique password instead of the sample password.")
+    weak = accounts.password_problems(body.password, body.email, body.name)
+    if weak:
+        raise HTTPException(status_code=422, detail="Password needs " + ", ".join(weak) + ".")
+    if accounts.lookup(body.email):
+        raise HTTPException(409, "This email is registered. Sign in to continue.")
+    _send_cooldown(body.email, "register")
+    role = PORTALS[body.portal]["role"]
+    account = registration.prepare(body.email, body.name, body.password, role,
+                                   business=body.business_name, city=body.city)
+    ch, code = otp.challenges.create(body.email, body.portal, purpose="register")
+    ch.registration = account
+    _send_code(account, ch, code)
+    return _challenge_response(account, ch)
+
+
+@router.post("/register/verify")
+def verify_registration(body: VerifyRequest, request: Request) -> dict[str, Any]:
+    _require_demo_login()
+    ip = _client_ip(request)
+    ch, acc = _get_challenge(body.challenge_id, "register")
+    _guard(acc.email, ip)
+    ok, left = otp.challenges.check(ch, body.code)
+    if not ok:
+        raise _code_failed(acc, ch, left, ip)
+    mailer.demo_inbox.drop(ch.challenge_id)
+    if not registration.save(acc):
+        raise HTTPException(409, "This email is registered. Sign in to continue.")
+    if acc.role != Role.BORROWER:
+        return {"status": "pending"}
+    # Borrowers proved the email and password just now: sign them straight in.
+    return {"status": "active", **_issue_session(registration.lookup(acc.email) or acc)}
+
+
 @router.post("/login")
 def login(body: LoginRequest, request: Request) -> dict[str, Any]:
     _require_demo_login()
@@ -199,6 +254,8 @@ def login(body: LoginRequest, request: Request) -> dict[str, Any]:
             detail=f"Invalid email or password. {left} attempt{'s' if left != 1 else ''} left before a temporary lock.",
         )
 
+    if not acc.active:
+        raise HTTPException(403, "Your account is awaiting role approval.")
     portal_role = PORTALS[body.portal]["role"]
     if acc.role != portal_role:
         # Correct password, wrong door: say which portal this account belongs to.
@@ -256,12 +313,7 @@ def _challenge_response(acc: accounts.Account, ch: otp.Challenge) -> dict[str, A
 
 def _get_challenge(cid: str, purpose: Optional[str] = None) -> tuple[otp.Challenge, accounts.Account]:
     ch = otp.challenges.get(cid)
-    acc = None
-    if ch and ch.purpose == "register":
-        p = accounts.pending.get(ch.email)
-        acc = p[0] if p else None
-    elif ch:
-        acc = accounts.ACCOUNTS.get(ch.email)
+    acc = (ch.registration or accounts.lookup(ch.email)) if ch else None
     if not ch or not acc or (purpose and ch.purpose != purpose):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
@@ -306,49 +358,6 @@ def _issue_session(acc: accounts.Account) -> dict[str, Any]:
         "auth_methods": claims["amr"],
         "user": _public_user(acc),
     }
-
-
-@router.post("/register")
-def register(body: RegisterRequest, request: Request) -> dict[str, Any]:
-    """Borrower self-sign-up. Staff (lender, auditor, admin) accounts are created by an administrator."""
-    _require_demo_login()
-    if not REGISTRATION_OPEN:
-        raise HTTPException(status_code=403, detail="Self-registration is turned off. Ask your lender for an invite.")
-    ip = _client_ip(request)
-    _guard(body.email, ip)
-    weak = accounts.password_problems(body.password, body.email, body.name)
-    if weak:
-        raise HTTPException(status_code=422, detail="Password needs " + ", ".join(weak) + ".")
-    if body.email in accounts.ACCOUNTS:
-        accounts.ip_limiter.fail(ip)  # makes probing for registered emails expensive
-        raise HTTPException(status_code=409, detail="An account with this email already exists. Sign in instead.")
-    _send_cooldown(body.email, "register")
-    acc = accounts.new_borrower(body.email, body.name, body.business_name, body.city, body.password)
-    accounts.pending.put(acc, body.business_name, body.city)
-    ch, code = otp.challenges.create(acc.email, "borrower", purpose="register")
-    _send_code(acc, ch, code)
-    return _challenge_response(acc, ch)
-
-
-@router.post("/register/verify")
-def register_verify(body: VerifyRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
-    _require_demo_login()
-    ip = _client_ip(request)
-    ch, acc = _get_challenge(body.challenge_id, "register")
-    _guard(acc.email, ip)
-    ok, left = otp.challenges.check(ch, body.code)
-    if not ok:
-        raise _code_failed(acc, ch, left, ip)
-    p = accounts.pending.get(acc.email)
-    if acc.email in accounts.ACCOUNTS or p is None:
-        raise HTTPException(status_code=409, detail="This email was registered meanwhile. Sign in instead.")
-    _, business, city = p
-    db.add(accounts.to_row(acc, business, city))
-    db.commit()
-    accounts.ACCOUNTS[acc.email] = acc
-    accounts.pending.pop(acc.email)
-    mailer.demo_inbox.drop(ch.challenge_id)
-    return _issue_session(acc)
 
 
 @router.post("/resend-otp")
@@ -435,7 +444,7 @@ def logout(
 
 def _portal_session(user: UserContext, authorization: Optional[str]) -> tuple[dict[str, Any], accounts.Account]:
     claims = stepup.session_claims(authorization)
-    acc = accounts.ACCOUNTS.get((claims or {}).get("email", ""))
+    acc = accounts.lookup((claims or {}).get("email", ""))
     if not claims or not acc or acc.user_id != user.user_id:
         raise HTTPException(status_code=400, detail="Step-up verification needs a portal sign-in session.")
     return claims, acc

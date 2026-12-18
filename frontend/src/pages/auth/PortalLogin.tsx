@@ -132,7 +132,7 @@ export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef;
           )}
           {mode === "register" && canRegister ? <RegisterForm onChallenge={setChallenge} /> : (<>
           <h2><KeyRound size={18} /> Sign in</h2>
-          <p className="muted">Use your {portal.role} account.</p>
+          <p className="muted">New here? <a href={"#/register/" + portal.key}>Register as {portal.role}</a></p>
           <form onSubmit={submit} noValidate>
             <label className={"field" + (touched && !emailOk ? " has-error" : "")}>
               Email
@@ -195,7 +195,7 @@ export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef;
               )}
             </div>
           )}
-          {portal.role !== "borrower" && <p className="muted small">Staff accounts are created by a platform administrator. New borrowers can <a href="#/login/borrower?register">create an account</a>.</p>}
+          {portal.role !== "borrower" && <p className="muted small">New {portal.role}? <a href={"#/register/" + portal.key}>Request access</a>. A platform operator approves staff roles before you can sign in.</p>}
           {canRegister && <p className="muted small">New here? <a href="#" onClick={(e) => { e.preventDefault(); setMode("register"); }}>Create a borrower account</a>.</p>}
           </>)}
           <p className="muted small switch-portal">

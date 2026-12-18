@@ -30,6 +30,9 @@ def _profiles() -> dict[str, dict[str, Any]]:
     for a in accounts.ACCOUNTS.values():
         if a.role == Role.BORROWER:
             out[a.user_id] = {"name": a.name, "business": a.title, "email": a.email}
+    from backend.auth.registration import active_borrowers
+    for a in active_borrowers():
+        out.setdefault(a.user_id, {"name": a.name, "business": a.title, "email": a.email})
     for u in DEMO_USERS.values():
         if u.role == Role.BORROWER:
             out.setdefault(u.user_id, {"name": u.user_id, "business": None, "email": None})

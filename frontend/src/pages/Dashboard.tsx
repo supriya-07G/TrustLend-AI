@@ -1,3 +1,4 @@
+import Artwork from "../Artwork";
 import { useEffect, useMemo, useState } from "react";
 import { FilePlus2, Wallet, Clock, CheckCircle2, ShieldCheck, Fingerprint, RefreshCw, ArrowRight, Layers, AlertTriangle } from "lucide-react";
 import { api, decodeCredential, inr, when, humanize } from "../api";
@@ -62,6 +63,7 @@ export default function Dashboard() {
         </div>
       </div>
 
+      <Artwork role={role} />
       <div className="stats">
         <Stat icon={<Layers />} label={role === "borrower" ? "My applications" : "Applications in scope"} value={stats.total} />
         <Stat icon={<Clock />} label="Awaiting review" value={stats.review} tone="warn" />

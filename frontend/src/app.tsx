@@ -1,6 +1,7 @@
+import Register from "./pages/auth/Register";
 import { ReactElement, createContext, useContext, useEffect, useState } from "react";
 import {
-  LayoutDashboard, FilePlus2, ShieldCheck, Brain, Settings2, LogOut, Link2, Lock, Activity, Timer, ShieldAlert, ArrowLeft, LockKeyholeOpen, Gauge,
+  LayoutDashboard, FilePlus2, ShieldCheck, Brain, Settings2, LogOut, Link2, PanelLeft, Lock, Activity, Timer, ShieldAlert, ArrowLeft, LockKeyholeOpen, Gauge,
 } from "lucide-react";
 import { PERSONAS, Persona, LoginResult, api, setToken, setUnauthorizedHandler, logoutSession } from "./api";
 import { ChainBackdrop } from "./fx";
@@ -49,6 +50,8 @@ function useRoute() {
 const STORE = "trustlend.session";
 
 export default function App() {
+  const [compact, setCompact] = useState(() => window.matchMedia("(max-width:820px)").matches);
+  const [checking, setChecking] = useState(true);
   const [session, setSession] = useState<Session | null>(() => {
     try {
       const s = JSON.parse(sessionStorage.getItem(STORE) || "null");
@@ -111,7 +114,17 @@ export default function App() {
 
   // Validate a restored session against the server once (it may have been revoked or the API restarted).
   useEffect(() => {
-    if (session) api("/auth/session").catch(() => {});
+    if (!session) { setChecking(false); return; }
+    let cancelled = false;
+    api("/auth/session").then((verified) => {
+      if (cancelled) return;
+      if (!verified.authenticated || verified.role !== session.persona.role ||
+          verified.user_id !== session.identity.user_id || verified.session_id !== session.sessionId ||
+          !verified.auth_methods?.includes("otp")) logout("Please sign in again.");
+    }).catch(() => {
+      if (!cancelled) logout("Could not verify your session. Sign in again.");
+    }).finally(() => { if (!cancelled) setChecking(false); });
+    return () => { cancelled = true; };
   }, []);
 
   // Step-up window for money actions (server is the source of truth; this is only the indicator).
@@ -129,7 +142,10 @@ export default function App() {
     return () => clearInterval(id);
   }, [session?.token]);
 
+  if (checking) return <p role="status">Checking session…</p>;
   if (!session) {
+    const registration = portalFor(route.match(/^\/register\/(\w+)$/)?.[1]);
+    if (registration) return <Register key={registration.key} portal={registration}/>;
     const login = route.match(/^\/login\/(\w+)(?:\?register)?$/);
     const portal = portalFor(login?.[1]);
     // Any protected route while signed out: remember it and send the user to the portals.
@@ -146,7 +162,7 @@ export default function App() {
       </>
     );
   }
-  if (route.startsWith("/login")) navigate("/");
+  if (route.startsWith("/login") || route.startsWith("/register")) navigate("/");
 
   const role = session.persona.role;
   const nav = [
@@ -181,15 +197,16 @@ export default function App() {
       <ChainBackdrop intensity={0.55} />
       <StepUpModal onGranted={(sec) => setStepUpUntil(Date.now() + sec * 1000)} />
       <TransferApprovalModal />
-      <div className="shell">
+      <div className={compact ? "shell compact" : "shell"}>
         <aside className="sidebar">
+          <button className="rail-toggle" aria-label={compact ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!compact} aria-controls="workspace-nav" onClick={()=>setCompact(!compact)}><PanelLeft size={20}/></button>
           <a className="brand" href="#/">
-            <span className="brand-mark"><Link2 size={20} /></span>
+            <img src={new URL("./trustlend.svg", import.meta.url).href} width="36" height="36" alt=""/>
             <span>TrustLend<b>AI</b></span>
           </a>
-          <nav>
+          <nav id="workspace-nav">
             {nav.map((n) => (
-              <a key={n.to} href={"#" + n.to}
+              <a title={n.label} aria-label={n.label} key={n.to} href={"#" + n.to}
                 className={(n.to === "/" ? route === "/" || route.startsWith("/loan/") : route === n.to) ? "active" : ""}>
                 {n.icon}
                 <span>{n.label}</span>
@@ -220,7 +237,7 @@ export default function App() {
             <div className={"session-timer" + (left < 300 ? " soon" : "")} title={"Session " + session.sessionId}>
               <Timer size={13} /> {portal.name} · expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
             </div>
-            <button className="btn ghost sm full" onClick={() => logout()}>
+            <button aria-label="Sign out" title="Sign out" className="btn ghost sm full" onClick={() => logout()}>
               <LogOut size={15} /> <span>Sign out</span>
             </button>
           </div>
