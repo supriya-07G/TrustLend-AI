@@ -31,6 +31,17 @@ class DocumentIntelligenceAdapter(Protocol):
     def analyze(
         self, loan_id: str, document_id: str, document_type: str, content_hash: str
     ) -> DocumentIntelligenceResponse: ...
+    def analyze_bytes(
+        self,
+        *,
+        content: bytes,
+        filename: str,
+        content_type: Optional[str],
+        loan_id: str,
+        document_id: str,
+        document_type: str,
+        expected_fields: dict[str, Any],
+    ) -> DocumentIntelligenceResponse: ...
 
 
 class StorageAdapter(Protocol):
@@ -56,6 +67,55 @@ class UnconfiguredP2Adapter:
         self, loan_id: str, document_id: str, document_type: str, content_hash: str
     ) -> DocumentIntelligenceResponse:
         raise IntegrationUnavailableError("P2 Document Intelligence service not yet connected")
+
+    def analyze_bytes(
+        self,
+        *,
+        content: bytes,
+        filename: str,
+        content_type: Optional[str],
+        loan_id: str,
+        document_id: str,
+        document_type: str,
+        expected_fields: dict[str, Any],
+    ) -> DocumentIntelligenceResponse:
+        raise IntegrationUnavailableError("P2 Document Intelligence service not yet connected")
+
+
+class RealP2DocumentIntelligenceAdapter:
+    """Real P2 GenAI/OCR adapter delegating to backend/document_ai/service.py."""
+
+    def analyze(
+        self, loan_id: str, document_id: str, document_type: str, content_hash: str
+    ) -> DocumentIntelligenceResponse:
+        raise IntegrationUnavailableError("Use analyze_bytes with document content for P2 analysis")
+
+    def analyze_bytes(
+        self,
+        *,
+        content: bytes,
+        filename: str,
+        content_type: Optional[str],
+        loan_id: str,
+        document_id: str,
+        document_type: str,
+        expected_fields: dict[str, Any],
+    ) -> DocumentIntelligenceResponse:
+        from backend.document_ai.service import GenAIServiceError, analyze_document
+        from backend.ocr.extractor import TextExtractionError
+
+        try:
+            return analyze_document(
+                content=content,
+                filename=filename,
+                content_type=content_type,
+                loan_id=loan_id,
+                document_type=document_type,
+                expected_fields=expected_fields,
+                document_id=document_id,
+            )
+        except (TextExtractionError, GenAIServiceError) as exc:
+            raise IntegrationUnavailableError(str(exc)) from exc
 
 
 class UnconfiguredP3StorageAdapter:
@@ -257,6 +317,19 @@ class TestOnlyP2Adapter:
             discrepancies=[],
             summary="TEST-ONLY MOCK P2 SUMMARY",
         )
+
+    def analyze_bytes(
+        self,
+        *,
+        content: bytes,
+        filename: str,
+        content_type: Optional[str],
+        loan_id: str,
+        document_id: str,
+        document_type: str,
+        expected_fields: dict[str, Any],
+    ) -> DocumentIntelligenceResponse:
+        return self.analyze(loan_id, document_id, document_type, "")
 
 
 class TestOnlyP3StorageAdapter:

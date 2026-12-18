@@ -134,6 +134,6 @@ TrustLend AI runs two frozen **V2 XGBoost** models loaded via `portable_model.js
 
 - **Hackathon Prototype Only**: Uses synthetic financial profiles and test tokens; never connect real Aadhaar/PAN, bank accounts, or real funds.
 - **ML Scope**: Models are trained on Home Credit and FDIC datasets (not India-validated or CIBIL/FICO scores); lender model is strictly advisory due to low failure prevalence.
-- **P2 GenAI Document Intelligence**: P2's live Grok/OCR branch has not been pushed yet; backend enforces `UnconfiguredP2Adapter` (`503`) cleanly when unconfigured and is tested via `TestOnlyP2Adapter`.
+- **P2 GenAI Document Intelligence**: Merged (`backend/document_ai/`, `backend/ocr/`, `document_schemas/`). Runs real grounded PyMuPDF/OCR extraction & discrepancy detection locally (`REVIEW_REQUIRED`/`MISMATCH`/`INCOMPLETE`); set `GROK_API_KEY` in `.env` to enable live xAI Grok extraction.
 - **Local Chain & Storage**: Blockchain (`Hardhat chainId 31337`) and IPFS (`@helia/unixfs` local blockstore) are local test environments, not public mainnet or multi-validator consensus.
 - **Hosting**: Railway configs (`railway.toml`, `Procfile`) and Docker (`deployment/`) are ready; public Railway deployment awaits Railway CLI/token login.

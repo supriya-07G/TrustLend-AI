@@ -40,3 +40,4 @@ Thumbs.db
 *.sqlite
 !sample_documents/**
 !models/**/*.csv
+sample_documents/__pycache__/

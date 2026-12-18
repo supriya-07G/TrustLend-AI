@@ -1,11 +1,13 @@
-"""Comprehensive backend pytest suite for TrustLend AI (P1)."""
+"""Comprehensive backend pytest suite for TrustLend AI (P1 + P2 + P3)."""
 
 import base64
 import hashlib
 import hmac
 import json
 import time
+from decimal import Decimal
 from pathlib import Path
+import pymupdf as fitz
 import pytest
 from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
@@ -19,6 +21,7 @@ from backend.api.loans import (
 )
 from backend.api.ml import get_inference_adapter
 from backend.core import config as core_config
+from backend.core.schemas import ChainActionResult
 from backend.db.database import Base, SessionLocal, engine
 from backend.db.models import AuditEventORM
 from backend.events.bus import (
@@ -46,6 +49,15 @@ CHECKER_HEADERS = {"Authorization": "Bearer demo-checker-token"}
 PARTNER_HEADERS = {"Authorization": "Bearer demo-part-lender-token"}
 AUDITOR_HEADERS = {"Authorization": "Bearer demo-auditor-token"}
 ADMIN_HEADERS = {"Authorization": "Bearer demo-admin-token"}
+
+
+def make_pdf(text: str) -> bytes:
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text((72, 72), text, fontsize=12)
+    content = document.tobytes()
+    document.close()
+    return content
 
 
 @pytest.fixture(autouse=True)
@@ -131,7 +143,6 @@ def test_real_v2_borrower_and_lender_inference():
 
 
 def test_missing_model_and_checksum_mismatch_safety(monkeypatch, tmp_path):
-    # 1. Missing model -> NOT_AVAILABLE and blocks disbursement
     monkeypatch.setattr(core_config.settings, "borrower_model_path", str(tmp_path / "missing.json"))
     monkeypatch.setattr(core_config.settings, "lender_model_path", str(tmp_path / "missing_l.json"))
     missing_reg = DualModelRegistry()
@@ -165,7 +176,6 @@ def test_missing_model_and_checksum_mismatch_safety(monkeypatch, tmp_path):
         assert disb.status_code == 409
         assert "genuine borrower risk assessment" in disb.json()["detail"]
 
-    # 2. Tampered checksum -> INVALID_CHECKSUM
     fake_model = tmp_path / "tampered.json"
     fake_model.write_text("{}", encoding="utf-8")
     fake_manifest = tmp_path / "manifest.json"
@@ -255,7 +265,6 @@ def test_maker_checker_negotiation_dispute_and_credit_share():
         headers=CHECKER_HEADERS,
     ).status_code == 200
 
-    # Credit share <= 100%
     assert client.post(
         f"/loans/{loan_id}/participations",
         json={"institution_id": "bank_partner_1", "share_percent": 60},
@@ -267,7 +276,6 @@ def test_maker_checker_negotiation_dispute_and_credit_share():
         headers=MAKER_HEADERS,
     ).status_code == 422
 
-    # Negotiation & Dispute
     neg = client.post(
         f"/loans/{loan_id}/negotiations",
         json={"proposed_amount": 9000, "message": "Request lower principal"},
@@ -289,8 +297,8 @@ def test_maker_checker_negotiation_dispute_and_credit_share():
     assert client.get(f"/loans/{loan_id}", headers=MAKER_HEADERS).json()["status"] == "DISPUTED"
 
 
-def test_full_happy_path_with_real_ml_and_trust_passport():
-    app.dependency_overrides[get_p2_adapter] = lambda: TestOnlyP2Adapter()
+def test_full_happy_path_with_real_ml_p2_and_trust_passport(monkeypatch):
+    monkeypatch.delenv("GROK_API_KEY", raising=False)
     app.dependency_overrides[get_p3_storage_adapter] = lambda: TestOnlyP3StorageAdapter()
     app.dependency_overrides[get_p3_blockchain_adapter] = lambda: TestOnlyP3BlockchainAdapter()
 
@@ -303,13 +311,11 @@ def test_full_happy_path_with_real_ml_and_trust_passport():
             headers=BORROWER_HEADERS,
         ).json()["loan_id"]
 
-        # Genuine V2 borrower risk assessment
         risk = client.post(f"/loans/{loan_id}/risk-assessment", headers=BORROWER_HEADERS)
         assert risk.status_code == 200
         assert risk.json()["is_genuine"] is True
         assert risk.json()["model_name"] == "XGBoost"
 
-        # Genuine V2 lender advisory assessment
         l_risk = client.post(
             f"/loans/{loan_id}/lender-risk-assessment",
             json=l_sample,
@@ -319,20 +325,22 @@ def test_full_happy_path_with_real_ml_and_trust_passport():
         assert l_risk.json()["advisory_only"] is True
         assert l_risk.json()["is_genuine"] is True
 
-        # Upload & analyze doc
+        # Real P2 document intelligence extraction on PDF upload & analyze
         up = client.post(
             f"/loans/{loan_id}/documents/upload",
-            files={"file": ("income.pdf", b"%PDF-1.4 demo", "application/pdf")},
+            files={"file": ("income_proof.pdf", make_pdf("Monthly Income: INR 5,000"), "application/pdf")},
             headers=BORROWER_HEADERS,
         )
         assert up.status_code == 200
         doc_id = up.json()["document_id"]
-        assert client.post(
+        an = client.post(
             f"/loans/{loan_id}/documents/analyze?document_id={doc_id}",
             headers=MAKER_HEADERS,
-        ).status_code == 200
+        )
+        assert an.status_code == 200
+        assert an.json()["extracted_fields"]["monthly_income"] == 5000.0
+        assert an.json()["evidence"][0]["page"] == 1
 
-        # Decision, Offer, Accept, Maker-Checker, Escrow, Disburse, Repay
         assert client.post(
             f"/loans/{loan_id}/decision",
             json={"decision": "APPROVED", "reason": "Approved under demo policy"},
@@ -371,13 +379,11 @@ def test_full_happy_path_with_real_ml_and_trust_passport():
             headers=MAKER_HEADERS,
         ).status_code == 200
 
-        # Repayment exceeding balance -> 422
         assert client.post(
             f"/loans/{loan_id}/repayments",
             json={"amount": 15000, "idempotency_key": "rep-too-big"},
             headers=BORROWER_HEADERS,
         ).status_code == 422
-        # Partial repayment without explicit idempotency_key (UI style), then final repayment
         assert client.post(
             f"/loans/{loan_id}/repayments",
             json={"amount": 4000},
@@ -394,7 +400,6 @@ def test_full_happy_path_with_real_ml_and_trust_passport():
             headers=BORROWER_HEADERS,
         ).status_code == 409
 
-        # Admin loan products management
         prod = client.post(
             "/admin/loan-products",
             json={"name": "Demo Equipment Loan", "min_amount": 1000, "max_amount": 100000},
@@ -403,7 +408,6 @@ def test_full_happy_path_with_real_ml_and_trust_passport():
         assert prod.status_code == 200
         assert len(client.get("/admin/loan-products", headers=ADMIN_HEADERS).json()) >= 1
 
-        # Trust Passport aggregation
         tp = client.get(f"/loans/{loan_id}/trust-passport", headers=AUDITOR_HEADERS)
         assert tp.status_code == 200
         tp_data = tp.json()
@@ -411,8 +415,8 @@ def test_full_happy_path_with_real_ml_and_trust_passport():
         assert tp_data["trust_checks"]["maker_checker_authorized"] is True
         assert tp_data["trust_checks"]["audit_chain_verified"] is True
         assert tp_data["lender_advisory_risk"]["advisory_only"] is True
+        assert tp_data["documents"][0]["analysis_status"] in ("VALID", "REVIEW_REQUIRED")
 
-        # Tamper detection test
         with SessionLocal() as db:
             ev = (
                 db.query(AuditEventORM)
@@ -452,16 +456,14 @@ def test_outbox_durable_queue_idempotency_dlq_and_worker_cycle():
         assert replayed is not None
         assert replayed.status == "QUEUED"
 
-        # Worker processes queued jobs cleanly
         processed = process_single_cycle(db)
         assert processed >= 1
 
 
-def test_p3_ed25519_identity_helia_ipfs_and_ui_routes():
-    app.dependency_overrides[get_p2_adapter] = lambda: TestOnlyP2Adapter()
+def test_p3_ed25519_identity_helia_ipfs_p2_and_ui_routes(monkeypatch):
+    monkeypatch.delenv("GROK_API_KEY", raising=False)
 
     with TestClient(app) as client:
-        # 1. P3 Ed25519 signed identity session & tampered signature rejection
         b_tok = client.post("/demo/session/borrower").json()["token"]
         l_tok = client.post("/demo/session/lender").json()["token"]
         b_h = {"Authorization": f"Bearer {b_tok}"}
@@ -471,18 +473,16 @@ def test_p3_ed25519_identity_helia_ipfs_and_ui_routes():
         assert ident.status_code == 200
         assert ident.json()["role"] == "borrower"
 
-        # Tampered Ed25519 token -> 401
         tampered = b_tok[:-4] + ("AAAA" if not b_tok.endswith("AAAA") else "BBBB")
         assert client.get("/identity", headers={"Authorization": f"Bearer {tampered}"}).status_code == 401
 
-        # 2. Submit loan & upload real PDF via P3 Helia UnixFS
         loan_id = client.post(
             "/loans",
             json={"requested_amount": 8000, "tenure_months": 12, "monthly_income": 4000},
             headers=b_h,
         ).json()["loan_id"]
 
-        pdf_bytes = b"%PDF-1.4\n%TrustLend synthetic document\n%%EOF\n"
+        pdf_bytes = make_pdf("Monthly Income: INR 4,000\nPay Period: Monthly")
         up = client.post(
             f"/loans/{loan_id}/documents/upload",
             files={"file": ("sample.pdf", pdf_bytes, "application/pdf")},
@@ -492,16 +492,14 @@ def test_p3_ed25519_identity_helia_ipfs_and_ui_routes():
         doc_id = up.json()["document_id"]
         assert up.json()["cid"].startswith("baf")
 
-        # Retrieve raw PDF bytes back from Helia UnixFS
         dl = client.get(f"/documents/{doc_id}", headers=b_h)
         assert dl.status_code == 200
         assert dl.content == pdf_bytes
 
-        # Analyze without document_id query param (P3 UI call)
         an = client.post(f"/loans/{loan_id}/documents/analyze", json={}, headers=b_h)
         assert an.status_code == 200
+        assert an.json()["extracted_fields"]["monthly_income"] == 4000.0
 
-        # Real V2 ML assessment + UI loan detail fields
         assert client.post(f"/loans/{loan_id}/risk-assessment", headers=b_h).status_code == 200
         assert client.post(
             f"/loans/{loan_id}/decision",
@@ -515,15 +513,11 @@ def test_p3_ed25519_identity_helia_ipfs_and_ui_routes():
         assert len(loan_detail["documents"]) == 1
         assert loan_detail["risk"] is not None
 
-        # Verify ?tamper=1 returns valid=False without altering original chain
         assert client.get(f"/loans/{loan_id}/verify?tamper=1", headers=b_h).json()["valid"] is False
         assert client.get(f"/loans/{loan_id}/verify", headers=b_h).json()["valid"] is True
 
 
 def test_failed_blockchain_and_insufficient_escrow_safety():
-    from decimal import Decimal
-    from backend.core.schemas import ChainActionResult
-
     class _RevertingChainAdapter(TestOnlyP3BlockchainAdapter):
         def disburse(self, loan_id: str, amount: Decimal, idempotency_key: str) -> ChainActionResult:
             return ChainActionResult(
@@ -546,7 +540,6 @@ def test_failed_blockchain_and_insufficient_escrow_safety():
         ).json()["loan_id"]
 
         assert client.post(f"/loans/{loan_id}/risk-assessment", headers=BORROWER_HEADERS).status_code == 200
-        # Invalid state transition: REJECTED -> APPROVED must be rejected (409)
         assert client.post(
             f"/loans/{loan_id}/decision",
             json={"decision": "REJECTED", "reason": "Policy fail"},
@@ -558,7 +551,6 @@ def test_failed_blockchain_and_insufficient_escrow_safety():
             headers=MAKER_HEADERS,
         ).status_code == 409
 
-        # Second loan to test insufficient escrow & reverted chain tx
         loan_2 = client.post(
             "/loans",
             json={"requested_amount": 5000, "tenure_months": 12, "monthly_income": 3000},
@@ -582,7 +574,6 @@ def test_failed_blockchain_and_insufficient_escrow_safety():
             headers=CHECKER_HEADERS,
         )
 
-        # Insufficient escrow -> 409
         assert client.post(
             f"/loans/{loan_2}/escrow/fund",
             json={"amount": 1000, "idempotency_key": "esc-low"},
@@ -594,7 +585,6 @@ def test_failed_blockchain_and_insufficient_escrow_safety():
             headers=MAKER_HEADERS,
         ).status_code == 409
 
-        # Fund remaining escrow, then reverted tx -> 409 and loan stays APPROVED (not ACTIVE)
         assert client.post(
             f"/loans/{loan_2}/escrow/fund",
             json={"amount": 4000, "idempotency_key": "esc-topup"},
@@ -607,7 +597,6 @@ def test_failed_blockchain_and_insufficient_escrow_safety():
         ).status_code == 409
         assert client.get(f"/loans/{loan_2}", headers=MAKER_HEADERS).json()["status"] == "APPROVED"
 
-        # Unconfigured / unreachable blockchain -> 503 TECHNICAL_HOLD
         app.dependency_overrides.pop(get_p3_blockchain_adapter, None)
         res_503 = client.post(
             f"/loans/{loan_2}/disburse",

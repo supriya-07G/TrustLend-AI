@@ -12,6 +12,7 @@ from backend.api.ml import router as ml_router
 from backend.core.config import settings
 from backend.core.logging import configure_logging, correlation_id_ctx
 from backend.db.database import Base, SessionLocal, engine
+from backend.document_ai.router import router as document_ai_router
 from backend.ml.registry import model_registry
 
 
@@ -54,6 +55,7 @@ async def correlation_id_middleware(request: Request, call_next):
 app.include_router(loans_router)
 app.include_router(ml_router)
 app.include_router(admin_router)
+app.include_router(document_ai_router)
 
 
 @app.get("/health", tags=["system"])

@@ -7,6 +7,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from backend.api.ml import get_inference_adapter
 from backend.auth.dependencies import get_current_user, require_roles
@@ -59,12 +60,13 @@ from backend.integrations.adapters import (
     HardhatLendingBlockchainAdapter,
     HeliaUnixFSStorageAdapter,
     IntegrationUnavailableError,
+    RealP2DocumentIntelligenceAdapter,
     StorageAdapter,
-    UnconfiguredP2Adapter,
     UnconfiguredP3BlockchainAdapter,
     UnconfiguredP3StorageAdapter,
 )
 from backend.ml.predictor import ModelUnavailableError, RiskInferenceAdapter
+from backend.ocr.extractor import DocumentInputError, MAX_DOCUMENT_BYTES
 from backend.services.audit import record_audit_event, verify_audit_chain
 from backend.services.lending import (
     assert_disbursement_ready,
@@ -80,7 +82,7 @@ router = APIRouter(tags=["loans"])
 
 
 def get_p2_adapter() -> DocumentIntelligenceAdapter:
-    return UnconfiguredP2Adapter()
+    return RealP2DocumentIntelligenceAdapter()
 
 
 def get_p3_storage_adapter() -> StorageAdapter:
@@ -138,6 +140,7 @@ def _to_loan_response(db: Session, row: LoanApplicationORM) -> LoanApplicationRe
             "filename": d.filename,
             "cid": d.cid,
             "content_hash": d.content_hash,
+            "analysis_status": (d.analysis_json or {}).get("validation_status"),
         }
         for d in doc_rows
     ]
@@ -466,6 +469,7 @@ async def upload_document(
     user: UserContext = Depends(require_roles(Role.BORROWER, Role.LENDER)),
     db: Session = Depends(get_db),
     storage: StorageAdapter = Depends(get_p3_storage_adapter),
+    p2: DocumentIntelligenceAdapter = Depends(get_p2_adapter),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> DocumentReference:
     row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
@@ -473,11 +477,34 @@ async def upload_document(
         raise HTTPException(status_code=404, detail="Loan not found")
     assert_loan_access(db, row, user)
 
-    content = await file.read()
-    if len(content) > settings.max_upload_bytes:
-        raise HTTPException(status_code=413, detail="Uploaded file exceeds size limit")
+    content = await file.read(MAX_DOCUMENT_BYTES + 1)
+    if len(content) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(status_code=422, detail="Documents must be 5 MB or smaller.")
 
     doc_id = f"doc_{uuid.uuid4().hex[:10]}"
+    expected = {
+        "monthly_income": float(row.monthly_income),
+        "requested_amount": float(row.requested_amount),
+        "tenure_months": row.tenure_months,
+    }
+    try:
+        analysis = await run_in_threadpool(
+            p2.analyze_bytes,
+            content=content,
+            filename=file.filename or "document.pdf",
+            content_type=file.content_type,
+            loan_id=loan_id,
+            document_id=doc_id,
+            document_type=document_type,
+            expected_fields=expected,
+        )
+    except DocumentInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except IntegrationUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     try:
         ref = storage.upload(
             loan_id=loan_id,
@@ -510,6 +537,7 @@ async def upload_document(
         content_hash=ref.content_hash,
         filename=ref.filename,
         uploaded_by=user.user_id,
+        analysis_json=analysis.model_dump(mode="json"),
     )
     db.add(doc)
     row.document_ids = (row.document_ids or []) + [ref.document_id]
@@ -528,7 +556,12 @@ async def upload_document(
         loan_id=loan_id,
         event_type="DocumentUploaded",
         actor_id=user.user_id,
-        payload={"document_id": ref.document_id, "cid": ref.cid, "content_hash": ref.content_hash},
+        payload={
+            "document_id": ref.document_id,
+            "cid": ref.cid,
+            "content_hash": ref.content_hash,
+            "validation_status": analysis.validation_status.value,
+        },
         chain_tx_hash=chain_tx,
     )
     return ref
@@ -591,6 +624,7 @@ def analyze_document(
     user: UserContext = Depends(require_roles(Role.BORROWER, Role.LENDER, Role.AUDITOR)),
     db: Session = Depends(get_db),
     p2: DocumentIntelligenceAdapter = Depends(get_p2_adapter),
+    storage: StorageAdapter = Depends(get_p3_storage_adapter),
 ) -> DocumentIntelligenceResponse:
     query = db.query(DocumentRecordORM).filter(DocumentRecordORM.loan_id == loan_id)
     if document_id:
@@ -600,12 +634,30 @@ def analyze_document(
     doc = query.first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+
+    if doc.analysis_json:
+        return DocumentIntelligenceResponse.model_validate(doc.analysis_json)
+
+    loan = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    expected = (
+        {
+            "monthly_income": float(loan.monthly_income),
+            "requested_amount": float(loan.requested_amount),
+            "tenure_months": loan.tenure_months,
+        }
+        if loan
+        else {}
+    )
     try:
-        res = p2.analyze(
+        raw_bytes = storage.retrieve_bytes(doc.cid, doc.content_hash)
+        res = p2.analyze_bytes(
+            content=raw_bytes,
+            filename=doc.filename,
+            content_type="application/pdf",
             loan_id=loan_id,
             document_id=doc.document_id,
             document_type=doc.document_type,
-            content_hash=doc.content_hash,
+            expected_fields=expected,
         )
     except IntegrationUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -1343,6 +1395,8 @@ def get_trust_passport(
                 "cid": d.cid,
                 "content_hash": d.content_hash,
                 "analysis_status": (d.analysis_json or {}).get("validation_status"),
+                "discrepancies": (d.analysis_json or {}).get("discrepancies", []),
+                "summary": (d.analysis_json or {}).get("summary"),
             }
             for d in docs
         ],
