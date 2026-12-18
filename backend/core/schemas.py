@@ -231,7 +231,7 @@ class DisburseRequest(BaseModel):
 
 class RepaymentRequest(BaseModel):
     amount: Decimal = Field(gt=Decimal("0"))
-    idempotency_key: str = Field(default="repay-default", min_length=4, max_length=128)
+    idempotency_key: Optional[str] = Field(default=None, min_length=4, max_length=128)
 
 
 class DisputeCreateRequest(BaseModel):

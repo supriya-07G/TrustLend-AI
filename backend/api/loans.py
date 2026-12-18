@@ -1022,9 +1022,10 @@ def record_repayment(
     if payload.amount > Decimal(row.outstanding_balance):
         raise HTTPException(status_code=422, detail="Repayment exceeds outstanding balance")
 
+    idem_key = payload.idempotency_key or f"rep-{uuid.uuid4().hex[:12]}"
     try:
         res = chain.record_repayment(
-            loan_id=loan_id, amount=payload.amount, idempotency_key=payload.idempotency_key
+            loan_id=loan_id, amount=payload.amount, idempotency_key=idem_key
         )
     except IntegrationUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -1037,7 +1038,7 @@ def record_repayment(
         loan_id=loan_id,
         payer_id=user.user_id,
         amount=payload.amount,
-        idempotency_key=payload.idempotency_key,
+        idempotency_key=idem_key,
         chain_tx_hash=res.transaction_hash,
     )
     try:

@@ -371,14 +371,21 @@ def test_full_happy_path_with_real_ml_and_trust_passport():
             headers=MAKER_HEADERS,
         ).status_code == 200
 
+        # Repayment exceeding balance -> 422
         assert client.post(
             f"/loans/{loan_id}/repayments",
             json={"amount": 15000, "idempotency_key": "rep-too-big"},
             headers=BORROWER_HEADERS,
         ).status_code == 422
+        # Partial repayment without explicit idempotency_key (UI style), then final repayment
         assert client.post(
             f"/loans/{loan_id}/repayments",
-            json={"amount": 10000, "idempotency_key": "rep-1"},
+            json={"amount": 4000},
+            headers=BORROWER_HEADERS,
+        ).status_code == 200
+        assert client.post(
+            f"/loans/{loan_id}/repayments",
+            json={"amount": 6000, "idempotency_key": "rep-1"},
             headers=BORROWER_HEADERS,
         ).status_code == 200
         assert client.post(
@@ -386,6 +393,15 @@ def test_full_happy_path_with_real_ml_and_trust_passport():
             json={"amount": 100, "idempotency_key": "rep-1"},
             headers=BORROWER_HEADERS,
         ).status_code == 409
+
+        # Admin loan products management
+        prod = client.post(
+            "/admin/loan-products",
+            json={"name": "Demo Equipment Loan", "min_amount": 1000, "max_amount": 100000},
+            headers=ADMIN_HEADERS,
+        )
+        assert prod.status_code == 200
+        assert len(client.get("/admin/loan-products", headers=ADMIN_HEADERS).json()) >= 1
 
         # Trust Passport aggregation
         tp = client.get(f"/loans/{loan_id}/trust-passport", headers=AUDITOR_HEADERS)
