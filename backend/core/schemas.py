@@ -239,6 +239,10 @@ class DisputeCreateRequest(BaseModel):
     disputed_field: Optional[str] = None
 
 
+class DisputeResolveRequest(BaseModel):
+    resolution: str = Field(min_length=3, max_length=500)
+
+
 class NegotiationCreateRequest(BaseModel):
     proposed_amount: Optional[Decimal] = Field(default=None, gt=Decimal("0"))
     proposed_rate_bps: Optional[int] = Field(default=None, ge=0, le=10000)

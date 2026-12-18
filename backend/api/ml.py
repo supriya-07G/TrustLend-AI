@@ -1,7 +1,9 @@
 """ML readiness, registry, metrics, and dual-sided inference endpoints."""
 
+from pathlib import Path
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.responses import FileResponse
 
 from backend.auth.dependencies import require_roles
 from backend.core.schemas import LenderRiskPredictionResponse, MLPredictionResponse, Role, UserContext
@@ -62,6 +64,21 @@ def lender_metrics(
             "message": "Lender model artifact not yet available; no fabricated metrics.",
         }
     return {"status": entry.status.value, "model_version": entry.model_version, "metrics": entry.metrics}
+
+
+_ARTIFACT_IMAGES = {"roc.png", "confusion.png", "precision_recall.png", "shap_summary.png"}
+_MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
+
+
+@router.get("/artifacts/{model}/{name}")
+def model_artifact_image(model: str, name: str) -> FileResponse:
+    """Evaluation charts produced at training time (ROC, confusion matrix, PR curve, SHAP)."""
+    if model not in ("borrower", "lender") or name not in _ARTIFACT_IMAGES:
+        raise HTTPException(status_code=404, detail="Unknown model artifact")
+    path = _MODELS_DIR / model / name
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="Artifact not generated")
+    return FileResponse(path, media_type="image/png")
 
 
 @router.post("/borrower/predict", response_model=MLPredictionResponse)

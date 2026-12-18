@@ -168,7 +168,7 @@ class HeliaUnixFSStorageAdapter:
 
         return DocumentReference(
             loan_id=loan_id,
-            document_id=res.get("document_id", document_id),
+            document_id=document_id,
             document_type=document_type,
             cid=res["cid"],
             content_hash=res["content_hash"],

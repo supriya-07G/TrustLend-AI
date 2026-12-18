@@ -1,0 +1,138 @@
+// Thin client for the TrustLend FastAPI backend. Every call goes to the real API (no simulation).
+
+export type Role = "borrower" | "lender" | "auditor" | "admin";
+
+export interface Persona {
+  key: string;
+  name: string;
+  title: string;
+  role: Role;
+  /** "signed": Ed25519 credential issued by /demo/session; "token": institution demo token */
+  auth: "signed" | "token";
+  token?: string;
+  blurb: string;
+}
+
+export const PERSONAS: Persona[] = [
+  { key: "borrower", name: "Ananya Rao", title: "Borrower · small business owner", role: "borrower", auth: "signed",
+    blurb: "Applies for a loan, uploads documents to IPFS, gets an explainable AI risk score and repays on-chain." },
+  { key: "borrower2", name: "Vikram Shah", title: "Second borrower", role: "borrower", auth: "token", token: "demo-borrower-2-token",
+    blurb: "A different borrower. Used to prove one borrower cannot read another's loan (ABAC)." },
+  { key: "maker", name: "Priya Menon", title: "Lender · credit officer (maker)", role: "lender", auth: "token", token: "demo-lender-token",
+    blurb: "Reviews risk and GenAI evidence, decides, makes the offer, proposes disbursement, funds escrow." },
+  { key: "checker", name: "Rahul Iyer", title: "Lender · authoriser (checker)", role: "lender", auth: "token", token: "demo-checker-token",
+    blurb: "Second pair of eyes. Approves or returns the maker's proposal. Cannot approve their own." },
+  { key: "partner", name: "Meera Das", title: "Partner bank · co-lender", role: "lender", auth: "token", token: "demo-part-lender-token",
+    blurb: "Participating institution. Sees only loans where their bank holds a credit share." },
+  { key: "auditor", name: "Karan Bose", title: "Auditor / verifier", role: "auditor", auth: "signed",
+    blurb: "Verifies the hash-linked history, reconciles chain transactions, runs tamper tests and files advisories." },
+  { key: "admin", name: "Platform admin", title: "Administrator", role: "admin", auth: "signed",
+    blurb: "Manages loan products, demo users, model registry, event queues and dead-letter replay." },
+];
+
+const BASE = (import.meta as any).env?.VITE_API_URL || "/api";
+
+export class ApiError extends Error {
+  status: number;
+  body: any;
+  constructor(status: number, message: string, body: any) {
+    super(message);
+    this.status = status;
+    this.body = body;
+  }
+}
+
+let token = "";
+let onUnauthorized: (() => void) | null = null;
+
+export function setToken(t: string) {
+  token = t;
+}
+export function getToken() {
+  return token;
+}
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn;
+}
+
+function detailText(detail: any): string {
+  if (!detail) return "";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail))
+    return detail
+      .map((d) => `${(d.loc || []).filter((x: any) => x !== "body").join(".")}: ${d.msg}`)
+      .join("; ");
+  return JSON.stringify(detail);
+}
+
+export async function api<T = any>(
+  path: string,
+  opts: { method?: string; body?: any; form?: FormData; raw?: boolean; asToken?: string } = {},
+): Promise<T> {
+  const method = opts.method || (opts.body !== undefined || opts.form ? "POST" : "GET");
+  const headers: Record<string, string> = {};
+  const t = opts.asToken ?? token;
+  if (t) headers.Authorization = "Bearer " + t;
+  if (opts.body !== undefined) headers["Content-Type"] = "application/json";
+  let res: Response;
+  try {
+    res = await fetch(BASE + path, {
+      method,
+      headers,
+      body: opts.form ?? (opts.body !== undefined ? JSON.stringify(opts.body) : undefined),
+    });
+  } catch {
+    throw new ApiError(0, "Cannot reach the TrustLend API. Is the backend running?", null);
+  }
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    if (res.status === 401 && opts.asToken === undefined && onUnauthorized) onUnauthorized();
+    throw new ApiError(res.status, detailText(body.detail) || `${res.status} ${res.statusText}`, body);
+  }
+  if (opts.raw) return (await res.blob()) as any;
+  const ct = res.headers.get("content-type") || "";
+  return (ct.includes("json") ? res.json() : res.text()) as any;
+}
+
+export async function signIn(p: Persona): Promise<{ token: string; identity: any }> {
+  let t = p.token || "";
+  if (p.auth === "signed") {
+    const res = await api<{ token: string }>(`/demo/session/${p.role}`, { method: "POST", asToken: "" });
+    t = res.token;
+  }
+  const identity = await api("/identity", { asToken: t });
+  return { token: t, identity };
+}
+
+/** Decode the Ed25519 demo credential: base64url(json_claims || 64-byte signature). */
+export function decodeCredential(t: string): { claims: any; signatureHex: string } | null {
+  try {
+    const b64 = t.replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(b64 + "===".slice((b64.length + 3) % 4));
+    const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+    if (bytes.length < 65) return null;
+    const sig = bytes.slice(bytes.length - 64);
+    const claims = JSON.parse(new TextDecoder().decode(bytes.slice(0, bytes.length - 64)));
+    const signatureHex = Array.from(sig, (b) => b.toString(16).padStart(2, "0")).join("");
+    return { claims, signatureHex };
+  } catch {
+    return null;
+  }
+}
+
+// ---------- formatting helpers ----------
+export const inr = (v: any) => {
+  const n = Number(v);
+  if (!isFinite(n)) return "—";
+  return "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
+};
+export const pct = (bps: number) => (bps / 100).toFixed(2) + "%";
+export const short = (h?: string | null, n = 8) =>
+  !h ? "—" : h.length <= n * 2 + 3 ? h : `${h.slice(0, n + 2)}…${h.slice(-n)}`;
+export const when = (iso?: string) => {
+  if (!iso) return "—";
+  const d = new Date(/[zZ]|[+-]\d\d:\d\d$/.test(iso) ? iso : iso + "Z");
+  return d.toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+};
+export const humanize = (s?: string) =>
+  (s || "").replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
