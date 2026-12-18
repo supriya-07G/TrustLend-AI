@@ -1,6 +1,7 @@
-"""Frozen shared Pydantic schemas for TrustLend AI (P1/P2/P3 contract)."""
+"""Frozen shared Pydantic schemas + full P1 domain schemas for TrustLend AI."""
 
 from datetime import datetime
+from decimal import Decimal
 from enum import Enum
 from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
@@ -13,6 +14,14 @@ class Role(str, Enum):
     ADMIN = "admin"
 
 
+class InstitutionRole(str, Enum):
+    ISSUING_OFFICER = "issuing_officer"
+    PARTICIPATING_OFFICER = "participating_officer"
+    MAKER = "maker"
+    CHECKER = "checker"
+    ML_VALIDATOR = "ml_validator"
+
+
 class LoanStatus(str, Enum):
     SUBMITTED = "SUBMITTED"
     UNDER_REVIEW = "UNDER_REVIEW"
@@ -21,6 +30,25 @@ class LoanStatus(str, Enum):
     ACTIVE = "ACTIVE"
     CLOSED = "CLOSED"
     DISPUTED = "DISPUTED"
+
+
+class InternalWorkflowState(str, Enum):
+    RISK_ASSESSMENT_PENDING = "RISK_ASSESSMENT_PENDING"
+    WAITING_FOR_MODEL = "WAITING_FOR_MODEL"
+    DOCUMENT_REVIEW_PENDING = "DOCUMENT_REVIEW_PENDING"
+    MAKER_PROPOSED = "MAKER_PROPOSED"
+    CHECKER_PENDING = "CHECKER_PENDING"
+    OFFER_PENDING = "OFFER_PENDING"
+    AGREEMENT_ACCEPTED = "AGREEMENT_ACCEPTED"
+    ESCROW_PENDING = "ESCROW_PENDING"
+    ESCROW_FUNDED = "ESCROW_FUNDED"
+    TECHNICAL_HOLD = "TECHNICAL_HOLD"
+    NEGOTIATING = "NEGOTIATING"
+    DISBURSEMENT_PENDING = "DISBURSEMENT_PENDING"
+    REPAYING = "REPAYING"
+    WITHDRAWAL_REVIEW = "WITHDRAWAL_REVIEW"
+    COMPLETED = "COMPLETED"
+    REJECTED = "REJECTED"
 
 
 class RiskCategory(str, Enum):
@@ -40,36 +68,41 @@ class UserContext(BaseModel):
     user_id: str
     role: Role
     institution_id: Optional[str] = None
+    institution_permissions: list[str] = Field(default_factory=list)
     verified_identity: bool = True
 
 
 class RepaymentHistoryInput(BaseModel):
     on_time_payments: int = Field(ge=0, default=12)
     late_payments: int = Field(ge=0, default=0)
-    existing_debt: float = Field(ge=0, default=0.0)
+    existing_debt: Decimal = Field(ge=Decimal("0"), default=Decimal("0.00"))
     credit_history_months: int = Field(ge=0, default=24)
 
 
 class LoanApplicationCreate(BaseModel):
-    requested_amount: float = Field(gt=0)
+    requested_amount: Decimal = Field(gt=Decimal("0"))
     tenure_months: int = Field(gt=0, le=360)
-    monthly_income: float = Field(gt=0)
+    monthly_income: Decimal = Field(gt=Decimal("0"))
     repayment_history: RepaymentHistoryInput = Field(default_factory=RepaymentHistoryInput)
     purpose: str = Field(default="working_capital", max_length=200)
+    issuing_institution_id: str = Field(default="bank_issuing", max_length=64)
 
 
 class LoanApplicationResponse(BaseModel):
     loan_id: str
     borrower_id: str
-    requested_amount: float
+    issuing_institution_id: str
+    requested_amount: Decimal
     tenure_months: int
-    monthly_income: float
+    monthly_income: Decimal
     repayment_history: dict[str, Any]
     document_ids: list[str] = Field(default_factory=list)
     document_cids: list[str] = Field(default_factory=list)
     status: LoanStatus
-    outstanding_balance: float = 0.0
+    internal_state: InternalWorkflowState
+    outstanding_balance: Decimal = Decimal("0.00")
     decision_reason: Optional[str] = None
+    workflow_version: int = 1
     created_at: datetime
 
 
@@ -85,9 +118,22 @@ class MLPredictionResponse(BaseModel):
     risk_score: float = Field(ge=0.0, le=100.0)
     model_name: str
     model_version: str
-    top_factors: list[TopFactor]
+    top_factors: list[TopFactor] = Field(default_factory=list)
     explanation: str
     disclaimer: str = "demo risk indication only"
+    is_genuine: bool = True
+
+
+class LenderRiskPredictionResponse(BaseModel):
+    institution_id: str
+    risk_category: RiskCategory
+    risk_score: float = Field(ge=0.0, le=100.0)
+    model_name: str
+    model_version: str
+    top_factors: list[TopFactor] = Field(default_factory=list)
+    explanation: str
+    disclaimer: str = "demo institutional risk indication only"
+    is_genuine: bool = True
 
 
 class EvidenceItem(BaseModel):
@@ -148,9 +194,66 @@ class DecisionRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class OfferCreateRequest(BaseModel):
+    approved_amount: Decimal = Field(gt=Decimal("0"))
+    interest_rate_bps: int = Field(ge=0, le=10000)
+    tenure_months: int = Field(gt=0, le=360)
+    conditions: list[str] = Field(default_factory=list)
+
+
+class AuthorizationProposeRequest(BaseModel):
+    action_type: Literal["LOAN_APPROVAL", "LOAN_REJECTION", "DISBURSEMENT", "AMENDMENT", "REFUND"]
+    payload: dict[str, Any] = Field(default_factory=dict)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class AuthorizationReviewRequest(BaseModel):
+    proposal_id: str
+    decision: Literal["APPROVED", "REJECTED", "RETURNED"]
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class EscrowFundRequest(BaseModel):
+    amount: Decimal = Field(gt=Decimal("0"))
+    idempotency_key: str = Field(min_length=4, max_length=128)
+
+
 class DisburseRequest(BaseModel):
-    escrow_funded: bool = True
+    idempotency_key: str = Field(default="disburse-default", min_length=4, max_length=128)
 
 
 class RepaymentRequest(BaseModel):
-    amount: float = Field(gt=0)
+    amount: Decimal = Field(gt=Decimal("0"))
+    idempotency_key: str = Field(default="repay-default", min_length=4, max_length=128)
+
+
+class DisputeCreateRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+    disputed_field: Optional[str] = None
+
+
+class NegotiationCreateRequest(BaseModel):
+    proposed_amount: Optional[Decimal] = Field(default=None, gt=Decimal("0"))
+    proposed_rate_bps: Optional[int] = Field(default=None, ge=0, le=10000)
+    proposed_tenure_months: Optional[int] = Field(default=None, gt=0, le=360)
+    message: str = Field(min_length=3, max_length=500)
+
+
+class NegotiationRespondRequest(BaseModel):
+    negotiation_id: str
+    action: Literal["ACCEPT", "COUNTER", "REJECT"]
+    message: str = Field(min_length=2, max_length=500)
+
+
+class WithdrawRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class AdvisoryCreateRequest(BaseModel):
+    advisory_text: str = Field(min_length=3, max_length=1000)
+    recommendation: Literal["PROCEED", "HOLD", "REQUEST_EVIDENCE"]
+
+
+class ParticipationAllocationRequest(BaseModel):
+    institution_id: str
+    share_percent: Decimal = Field(gt=Decimal("0"), le=Decimal("100"))

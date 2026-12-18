@@ -1,0 +1,20 @@
+{
+  "borrower": {
+    "model_name": null,
+    "model_version": null,
+    "sha256": null,
+    "input_schema": {
+      "features": []
+    },
+    "metrics": {}
+  },
+  "lender": {
+    "model_name": null,
+    "model_version": null,
+    "sha256": null,
+    "input_schema": {
+      "features": []
+    },
+    "metrics": {}
+  }
+}
