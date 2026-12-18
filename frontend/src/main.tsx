@@ -11,3 +11,4 @@ createRoot(document.getElementById("root")!).render(
     </ToastProvider>
   </StrictMode>,
 );
+import "../night.css";

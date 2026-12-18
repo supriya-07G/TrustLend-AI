@@ -107,16 +107,6 @@ export async function api<T = any>(
   return (ct.includes("json") ? res.json() : res.text()) as any;
 }
 
-export async function signIn(p: Persona): Promise<{ token: string; identity: any }> {
-  let t = p.token || "";
-  if (p.auth === "signed") {
-    const res = await api<{ token: string }>(`/demo/session/${p.role}`, { method: "POST", asToken: "" });
-    t = res.token;
-  }
-  const identity = await api("/identity", { asToken: t });
-  return { token: t, identity };
-}
-
 // ---------- role-based portal login ----------
 export type PortalKey = "borrower" | "lender" | "auditor" | "admin";
 
@@ -149,7 +139,7 @@ export const getPortals = () => api<PortalsResponse>("/auth/portals", { asToken:
 
 export interface OtpChallenge {
   mfa_required: true;
-  purpose?: "login" | "step_up";
+  purpose?: "login" | "step_up" | "register";
   method: "email_otp";
   challenge_id: string;
   sent_to: string;
