@@ -16,4 +16,4 @@
   2. Supabase `DATABASE_URL` / `SUPABASE_URL` / `SUPABASE_JWT_SECRET`
   3. Railway token for live deploy
   4. P2 & P3 live service merges
-- **Exact Next Action**: When ML `.pkl` files arrive, follow `models/README.md` (place `.pkl` files, update `models/manifest.json` SHA-256 + `input_schema.features`, verify `GET /ml/health` -> `READY`). When Supabase/Railway credentials are provided, apply `supabase/migrations/` and deploy web + worker.
+- **Exact Next Action**: When ML `.pkl` files arrive, follow `models/README.md` (place `.pkl` files, update `models/manifest.json` SHA-256 + `input_schema.features`, verify `GET /ml/health` -> `READY`). When Supabase credentials are in `.env`, run `python -m backend.db.migrate` to apply `supabase/migrations/`. When `RAILWAY_TOKEN` is available, deploy web + worker.
