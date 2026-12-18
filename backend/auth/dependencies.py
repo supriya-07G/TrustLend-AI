@@ -139,6 +139,8 @@ def get_current_user(
 
     if settings.allow_demo_auth:
         if token in DEMO_USERS:
+            if not settings.allow_demo_tokens:
+                raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Demo tokens are disabled")
             return DEMO_USERS[token]
         if "." not in token:
             # Verify P3 Ed25519 signed credential
@@ -146,6 +148,8 @@ def get_current_user(
                 claims = verify_ed25519_demo(token)
                 if revoked.is_revoked(claims.get("jti")):
                     raise ValueError("signed out")
+                if "otp" not in claims.get("amr", []) and not settings.allow_demo_tokens:
+                    raise ValueError("demo credential without second factor")
                 role = Role(claims["role"])
                 default_inst = "bank_issuing" if role == Role.LENDER else None
                 return UserContext(

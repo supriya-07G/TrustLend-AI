@@ -6,8 +6,8 @@ import os
 import time
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import BaseModel, Field, field_validator
 
 from backend.auth import accounts, mailer, otp, stepup
 from backend.auth.dependencies import get_current_user
@@ -32,6 +32,14 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
     portal: Literal["borrower", "lender", "auditor", "admin"]
 
+    @field_validator("email")
+    @classmethod
+    def _valid_email(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not mailer._EMAIL_RE.match(v) or any(c in v for c in "\r\n<>,;\"'"):
+            raise ValueError("Enter a valid email address")
+        return v
+
 
 class VerifyRequest(BaseModel):
     challenge_id: str = Field(min_length=8, max_length=64)
@@ -40,6 +48,55 @@ class VerifyRequest(BaseModel):
 
 class ResendRequest(BaseModel):
     challenge_id: str = Field(min_length=8, max_length=64)
+
+
+def _client_ip(request: Request) -> str:
+    # Railway/most proxies append the real peer as the last X-Forwarded-For hop.
+    xff = request.headers.get("x-forwarded-for", "")
+    hop = xff.split(",")[-1].strip() if xff else ""
+    return hop or (request.client.host if request.client else "unknown")
+
+
+def _guard(email: Optional[str], ip: str) -> None:
+    """429 if this IP or this account is temporarily locked."""
+    wait = accounts.ip_limiter.blocked_for(ip)
+    if wait:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=f"Too many failed attempts from this network. Try again in {wait} seconds.",
+                            headers={"Retry-After": str(wait)})
+    wait = accounts.throttle.locked_for(email) if email else 0
+    if wait:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=f"Too many failed attempts. Account locked for {wait} more seconds.",
+                            headers={"Retry-After": str(wait)})
+
+
+def _code_failed(acc: accounts.Account, ch: otp.Challenge, left: int, ip: str) -> HTTPException:
+    """Every wrong code counts toward the account lock, so codes can't be farmed by logging in again."""
+    accounts.ip_limiter.fail(ip)
+    acct_left = accounts.throttle.fail(acc.email)
+    if acct_left == 0:
+        otp.challenges.drop_for(acc.email)
+        mailer.demo_inbox.drop(ch.challenge_id)
+        return HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                             detail=f"Too many wrong codes. Account locked for {accounts.LOCKOUT_SECONDS} seconds.",
+                             headers={"Retry-After": str(accounts.LOCKOUT_SECONDS)})
+    if left == 0:
+        mailer.demo_inbox.drop(ch.challenge_id)
+        return HTTPException(status_code=status.HTTP_410_GONE,
+                             detail="Too many wrong codes. This code is cancelled; request a new one.")
+    n = min(left, acct_left)
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                         detail=f"Incorrect code. {n} attempt{'s' if n != 1 else ''} left.")
+
+
+def _send_cooldown(email: str, purpose: str) -> None:
+    prev = otp.challenges.latest(email, purpose)
+    wait = int(prev.last_sent + otp.OTP_RESEND_COOLDOWN - time.time()) if prev else 0
+    if wait > 0:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                            detail=f"A code was just sent. Wait {wait} seconds before requesting another.",
+                            headers={"Retry-After": str(wait)})
 
 
 def _require_demo_login() -> None:
@@ -73,7 +130,7 @@ def list_portals() -> dict[str, Any]:
         "demo_password_hint": accounts.DEFAULT_DEMO_PASSWORD if default_pw else None,
         "second_factor": {
             "method": "email_otp",
-            "delivery": mailer.delivery_channel(),
+            "delivery": mailer.delivery_channel(),  # channel for real addresses
             "code_ttl_seconds": otp.OTP_TTL_SECONDS,
             "max_attempts": otp.OTP_MAX_ATTEMPTS,
         },
@@ -94,20 +151,15 @@ def list_portals() -> dict[str, Any]:
 
 
 @router.post("/login")
-def login(body: LoginRequest) -> dict[str, Any]:
+def login(body: LoginRequest, request: Request) -> dict[str, Any]:
     _require_demo_login()
-    email = body.email.strip().lower()
-
-    wait = accounts.throttle.locked_for(email)
-    if wait:
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail=f"Too many failed attempts. Account locked for {wait} more seconds.",
-            headers={"Retry-After": str(wait)},
-        )
+    email = body.email
+    ip = _client_ip(request)
+    _guard(email, ip)
 
     acc = accounts.authenticate(email, body.password)
     if acc is None:
+        accounts.ip_limiter.fail(ip)
         left = accounts.throttle.fail(email)
         if left == 0:
             raise HTTPException(
@@ -134,6 +186,7 @@ def login(body: LoginRequest) -> dict[str, Any]:
 
     # Password is right and the portal matches: start the email one-time-code step.
     # No session credential is issued until the code is verified.
+    _send_cooldown(acc.email, "login")
     ch, code = otp.challenges.create(acc.email, body.portal)
     _send_code(acc, ch, code)
     return _challenge_response(acc, ch)
@@ -160,7 +213,7 @@ def _challenge_response(acc: accounts.Account, ch: otp.Challenge) -> dict[str, A
         "purpose": ch.purpose,
         "challenge_id": ch.challenge_id,
         "sent_to": otp.mask_email(mailer.delivery_address(acc.email)),
-        "delivery": mailer.delivery_channel(),
+        "delivery": mailer.channel_for(mailer.delivery_address(acc.email)),
         "expires_in": int(ch.expires_at - time.time()),
         "resend_after": max(0, int(ch.last_sent + otp.OTP_RESEND_COOLDOWN - time.time())),
         "sends_left": otp.OTP_MAX_SENDS - ch.sends,
@@ -180,22 +233,14 @@ def _get_challenge(cid: str, purpose: Optional[str] = None) -> tuple[otp.Challen
 
 
 @router.post("/verify-otp")
-def verify_otp(body: VerifyRequest) -> dict[str, Any]:
+def verify_otp(body: VerifyRequest, request: Request) -> dict[str, Any]:
     _require_demo_login()
+    ip = _client_ip(request)
     ch, acc = _get_challenge(body.challenge_id, "login")
+    _guard(acc.email, ip)
     ok, left = otp.challenges.check(ch, body.code)
     if not ok:
-        if left == 0:
-            mailer.demo_inbox.drop(ch.challenge_id)
-            accounts.throttle.fail(acc.email)
-            raise HTTPException(
-                status_code=status.HTTP_410_GONE,
-                detail="Too many wrong codes. This code is cancelled; sign in again to get a new one.",
-            )
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Incorrect code. {left} attempt{'s' if left != 1 else ''} left.",
-        )
+        raise _code_failed(acc, ch, left, ip)
 
     mailer.demo_inbox.drop(ch.challenge_id)
     accounts.throttle.reset(acc.email)
@@ -222,9 +267,10 @@ def verify_otp(body: VerifyRequest) -> dict[str, Any]:
 
 
 @router.post("/resend-otp")
-def resend_otp(body: ResendRequest) -> dict[str, Any]:
+def resend_otp(body: ResendRequest, request: Request) -> dict[str, Any]:
     _require_demo_login()
     ch, acc = _get_challenge(body.challenge_id)
+    _guard(acc.email, _client_ip(request))
     wait = int(ch.last_sent + otp.OTP_RESEND_COOLDOWN - time.time())
     if wait > 0:
         raise HTTPException(
@@ -246,8 +292,6 @@ def resend_otp(body: ResendRequest) -> dict[str, Any]:
 def demo_inbox(challenge_id: str) -> dict[str, Any]:
     """Simulated mailbox, only while no SMTP server is configured (demo mode)."""
     _require_demo_login()
-    if mailer.smtp_configured():
-        raise HTTPException(status_code=404, detail="Real email delivery is on; check your inbox.")
     mail = mailer.demo_inbox.get(challenge_id)
     if not mail:
         raise HTTPException(status_code=404, detail="No message for this sign-in.")
@@ -324,10 +368,13 @@ def step_up_status(
 
 @router.post("/step-up/start")
 def step_up_start(
+    request: Request,
     user: UserContext = Depends(get_current_user),
     authorization: Optional[str] = Header(default=None),
 ) -> dict[str, Any]:
     claims, acc = _portal_session(user, authorization)
+    _guard(acc.email, _client_ip(request))
+    _send_cooldown(acc.email, "step_up")
     portal = next(k for k, p in PORTALS.items() if p["role"] == acc.role)
     ch, code = otp.challenges.create(acc.email, portal, purpose="step_up", session_id=claims["jti"])
     _send_code(acc, ch, code)
@@ -337,21 +384,19 @@ def step_up_start(
 @router.post("/step-up/verify")
 def step_up_verify(
     body: VerifyRequest,
+    request: Request,
     user: UserContext = Depends(get_current_user),
     authorization: Optional[str] = Header(default=None),
 ) -> dict[str, Any]:
     claims, acc = _portal_session(user, authorization)
+    ip = _client_ip(request)
+    _guard(acc.email, ip)
     ch, _ = _get_challenge(body.challenge_id, "step_up")
     if ch.session_id != claims["jti"]:
         raise HTTPException(status_code=status.HTTP_410_GONE, detail="This code belongs to a different session.")
     ok, left = otp.challenges.check(ch, body.code)
     if not ok:
-        if left == 0:
-            mailer.demo_inbox.drop(ch.challenge_id)
-            raise HTTPException(status_code=status.HTTP_410_GONE,
-                                detail="Too many wrong codes. Request a new code to try again.")
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail=f"Incorrect code. {left} attempt{'s' if left != 1 else ''} left.")
+        raise _code_failed(acc, ch, left, ip)
     mailer.demo_inbox.drop(ch.challenge_id)
     until = stepup.grants.grant(claims["jti"])
     return {"verified": True, "expires_in": int(until - time.time()), "window_seconds": stepup.STEP_UP_WINDOW_SECONDS}

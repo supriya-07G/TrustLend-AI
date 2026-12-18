@@ -90,6 +90,9 @@ class LoginThrottle:
         """Record a failure; returns attempts left before lockout (0 means now locked)."""
         with self._lock:
             now = time.time()
+            if len(self._fails) > 10_000:  # bound memory against random-email floods
+                self._fails = {k: v for k, v in self._fails.items() if v and now - v[-1] < LOCKOUT_SECONDS}
+                self._locked_until = {k: v for k, v in self._locked_until.items() if v > now}
             recent = [t for t in self._fails.get(email, []) if now - t < LOCKOUT_SECONDS] + [now]
             self._fails[email] = recent
             if len(recent) >= MAX_FAILED_ATTEMPTS:
@@ -109,6 +112,36 @@ class LoginThrottle:
 
 
 throttle = LoginThrottle()
+
+
+class IpLimiter:
+    """Sliding-window failure counter per client IP (stops spraying many accounts from one host)."""
+
+    def __init__(self, limit: int = 30, window: int = 300) -> None:
+        self.limit, self.window = limit, window
+        self._hits: dict[str, list[float]] = {}
+        self._lock = threading.Lock()
+
+    def blocked_for(self, ip: str) -> int:
+        with self._lock:
+            now = time.time()
+            hits = [t for t in self._hits.get(ip, []) if now - t < self.window]
+            self._hits[ip] = hits
+            return int(hits[0] + self.window - now) + 1 if len(hits) >= self.limit else 0
+
+    def fail(self, ip: str) -> None:
+        with self._lock:
+            now = time.time()
+            if len(self._hits) > 10_000:
+                self._hits = {k: v for k, v in self._hits.items() if v and now - v[-1] < self.window}
+            self._hits.setdefault(ip, []).append(now)
+
+    def reset(self) -> None:
+        with self._lock:
+            self._hits.clear()
+
+
+ip_limiter = IpLimiter()
 
 
 class RevokedSessions:

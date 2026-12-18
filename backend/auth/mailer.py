@@ -15,6 +15,7 @@ to one real inbox; real addresses always receive their own mail.
 
 from __future__ import annotations
 
+from html import escape as html_escape
 import json
 import os
 import re
@@ -165,13 +166,18 @@ def _api_send(provider: str, to: str, subject: str, text: str, html: str) -> Non
                     "subject": subject, "content": [{"type": "text/plain", "value": text}, {"type": "text/html", "value": html}]})
 
 
+def channel_for(to: str) -> str:
+    """Real providers only get real addresses; fake/test ones (no override) use the demo inbox."""
+    return "demo-inbox" if is_test_address(to) else delivery_channel()
+
+
 def send(key: str, to: str, subject: str, text: str, html: str) -> SentMail:
     """Send now. Raises on delivery failure so the caller can tell the user."""
-    provider = api_provider()
+    provider = api_provider() if not is_test_address(to) else None
     if provider:
         _api_send(provider, to, subject, text, html)
         return SentMail(to, subject, text, html, time.time(), provider)
-    if os.getenv("SMTP_HOST"):
+    if os.getenv("SMTP_HOST") and not is_test_address(to):
         _smtp_send(to, subject, text, html)
         return SentMail(to, subject, text, html, time.time(), "smtp")
     mail = SentMail(to, subject, text, html, time.time(), "demo-inbox")
@@ -200,6 +206,8 @@ def otp_email(name: str, code: str, portal_label: str, minutes: int, purpose: st
         "- TrustLend AI security\n"
     )
     spaced = " ".join(code)
+    name = html_escape(name)
+    lead = lead if purpose == "step_up" else f"Use this code to finish signing in to the <b>{html_escape(portal_label)}</b>."
     html = f"""<!doctype html><html><body style="margin:0;background:#05070f;font-family:Segoe UI,Arial,sans-serif;color:#e8eeff">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 12px"><tr><td align="center">
 <table width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#0e1428;border:1px solid #26305a;border-radius:16px;padding:32px">

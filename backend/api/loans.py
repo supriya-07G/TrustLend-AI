@@ -199,7 +199,7 @@ def _to_loan_response(db: Session, row: LoanApplicationORM) -> LoanApplicationRe
 @router.post("/demo/session/{role_name}")
 def create_demo_session(role_name: str) -> dict[str, str]:
     """Issue a signed P3 Ed25519 identity credential for demo UI flows."""
-    if not settings.allow_demo_auth:
+    if not settings.allow_demo_auth or not settings.allow_demo_tokens:
         raise HTTPException(status_code=403, detail="Demo sessions are disabled")
     try:
         role = Role(role_name.lower())

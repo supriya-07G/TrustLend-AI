@@ -45,6 +45,8 @@ class Settings:
     supabase_jwt_audience: str = os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated")
     supabase_jwt_issuer: str = os.getenv("SUPABASE_JWT_ISSUER", "")
     allow_demo_auth: bool = os.getenv("ALLOW_DEMO_AUTH", "true").lower() == "true"
+    # Static demo tokens + /demo/session skip password, 2FA and step-up. Turn off for a locked-down demo.
+    allow_demo_tokens: bool = os.getenv("ALLOW_DEMO_TOKENS", "true").lower() == "true"
 
     # Dual ML Model Artifacts (missing-model-safe)
     borrower_model_path: str = os.getenv(

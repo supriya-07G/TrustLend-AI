@@ -63,6 +63,16 @@ class ChallengeStore:
             self._items[cid] = ch
         return ch, code
 
+    def latest(self, email: str, purpose: str) -> Optional[Challenge]:
+        with self._lock:
+            now = time.time()
+            live = [v for v in self._items.values() if v.email == email and v.purpose == purpose and v.expires_at > now]
+            return max(live, key=lambda c: c.last_sent) if live else None
+
+    def drop_for(self, email: str) -> None:
+        with self._lock:
+            self._items = {k: v for k, v in self._items.items() if v.email != email}
+
     def get(self, cid: str) -> Optional[Challenge]:
         with self._lock:
             ch = self._items.get(cid)
