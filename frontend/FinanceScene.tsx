@@ -131,7 +131,37 @@ export default function FinanceScene({ role, loans }) {
               ))}
             </g>
           </svg>
+          <div className="nebula" />
           <div className="glint" />
+          <div className="meteors">
+            {[14, 33, 22, 52].map((top, i) => (
+              <i
+                key={top}
+                style={{
+                  top: top + "%",
+                  left: 90 - i * 15 + "%",
+                  animationDelay: -i * 2.4 + "s",
+                }}
+              />
+            ))}
+          </div>
+        </div>
+        <div className="curtain" aria-hidden="true">
+          <svg viewBox="0 0 768 512">
+            <text
+              x="384"
+              y="294"
+              textAnchor="middle"
+              textLength="700"
+              lengthAdjust="spacingAndGlyphs"
+            >
+              {(role || "TrustLend").toUpperCase()}
+            </text>
+          </svg>
+          <div className="ribbon">
+            TRUSTLEND AI　 ✦　 TRUSTLEND AI　 ✦　 TRUSTLEND AI　 ✦　 TRUSTLEND
+            AI
+          </div>
         </div>
         {role && (
           <div className="readout">

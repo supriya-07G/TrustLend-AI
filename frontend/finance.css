@@ -331,3 +331,159 @@ button:focus-visible {
     display: none;
   }
 }
+.visual {
+  --accent: #7bf5dd;
+  --ink: #052a38;
+  container-type: inline-size;
+}
+.admin {
+  --accent: #ffce80;
+  --ink: #342116;
+}
+.lender {
+  --accent: #9ddfff;
+  --ink: #092854;
+}
+.borrower {
+  --accent: #bfffe6;
+  --ink: #063a39;
+}
+.auditor {
+  --accent: #d1c4ff;
+  --ink: #211940;
+}
+.curtain {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(120deg, var(--ink), transparent 155%), var(--accent);
+  pointer-events: none;
+  visibility: hidden;
+  animation: unveil 1.08s cubic-bezier(0.7, 0, 0.24, 1) both;
+}
+.curtain svg {
+  width: 100%;
+  height: 100%;
+  animation: track 1s ease-out both;
+}
+.curtain text {
+  font:
+    900 140px Arial,
+    sans-serif;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  fill: var(--ink);
+}
+.ribbon {
+  position: absolute;
+  top: 56%;
+  left: -20%;
+  width: 150%;
+  white-space: nowrap;
+  background: var(--accent);
+  color: var(--ink);
+  font:
+    900 3cqw/1.6 Arial,
+    sans-serif;
+  transform: rotate(-7deg);
+  animation: tape 1.1s ease-out both;
+}
+@keyframes tape {
+  from {
+    translate: -110%;
+  }
+  55% {
+    translate: 0;
+  }
+  to {
+    translate: 25%;
+  }
+}
+@keyframes track {
+  from {
+    transform: translateX(24%);
+    opacity: 0;
+  }
+  30%,
+  55% {
+    transform: translateX(0);
+    opacity: 1;
+  }
+  to {
+    transform: translateX(-10%);
+  }
+}
+@keyframes unveil {
+  0%,
+  35% {
+    visibility: visible;
+    clip-path: polygon(0 0, 125% 0, 100% 100%, -25% 100%);
+  }
+  100% {
+    visibility: hidden;
+    clip-path: polygon(125% 0, 125% 0, 100% 100%, 100% 100%);
+  }
+}
+.nebula {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    ellipse at 35% 34%,
+    var(--accent),
+    transparent 42%
+  );
+  mix-blend-mode: screen;
+  opacity: 0.13;
+  animation: haze 9s ease-in-out infinite alternate;
+}
+@keyframes haze {
+  to {
+    transform: translate(32%, -9%);
+    opacity: 0.04;
+  }
+}
+.meteors i {
+  position: absolute;
+  width: 16%;
+  height: 1.5px;
+  transform-origin: left;
+  background: linear-gradient(90deg, white, var(--accent), transparent);
+  filter: drop-shadow(0 0 4px var(--accent));
+  opacity: 0;
+  animation: shoot 10s linear infinite;
+}
+@keyframes shoot {
+  0% {
+    transform: rotate(-26deg) translateX(80%) scaleX(0.1);
+  }
+  4% {
+    opacity: 0.95;
+  }
+  12% {
+    transform: rotate(-26deg) translateX(-250%) scaleX(1);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .intro {
+    animation: reveal 0.55s 0.65s backwards;
+  }
+  .intro h1 {
+    animation-delay: 0.7s;
+  }
+  .intro p {
+    animation-delay: 0.8s;
+  }
+  .intro button {
+    animation-delay: 0.9s;
+  }
+  .readout {
+    animation:
+      reveal 0.6s 0.85s backwards,
+      drift 5s 1.45s ease-in-out infinite;
+  }
+}
+
+.paused .curtain {
+  display: none;
+}
