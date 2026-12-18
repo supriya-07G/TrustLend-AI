@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Response, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -1065,7 +1065,7 @@ def disburse_loan(
     loan_id: str,
     payload: DisburseRequest,
     user: UserContext = Depends(require_roles(Role.LENDER)),
-    _step_up: UserContext = Depends(require_step_up),
+    authorization: Optional[str] = Header(default=None),
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> ChainActionResult:
@@ -1077,6 +1077,9 @@ def disburse_loan(
         raise HTTPException(status_code=409, detail=f"Cannot disburse from status {row.status}")
 
     assert_disbursement_ready(db, row)
+    # Money leaves escrow: this exact transfer must be approved with a fresh emailed code.
+    from backend.api.transfers import require_payout_approval
+    require_payout_approval(row, authorization)
 
     try:
         res = chain.disburse(

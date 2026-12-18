@@ -12,6 +12,7 @@ from sqlalchemy import text
 from backend.api.admin import router as admin_router
 from backend.api.auth import router as auth_router
 from backend.api.limits import router as limits_router
+from backend.api.transfers import router as transfers_router
 from backend.api.loans import router as loans_router
 from backend.api.ml import router as ml_router
 from backend.core.config import settings
@@ -69,6 +70,7 @@ async def correlation_id_middleware(request: Request, call_next):
 # Root routes (used by tests & direct API clients)
 app.include_router(auth_router)
 app.include_router(limits_router)
+app.include_router(transfers_router)
 app.include_router(loans_router)
 app.include_router(ml_router)
 app.include_router(admin_router)
@@ -77,6 +79,7 @@ app.include_router(document_ai_router)
 # /api prefixed routes (used by unified single-origin frontend)
 app.include_router(auth_router, prefix="/api")
 app.include_router(limits_router, prefix="/api")
+app.include_router(transfers_router, prefix="/api")
 app.include_router(loans_router, prefix="/api")
 app.include_router(ml_router, prefix="/api")
 app.include_router(admin_router, prefix="/api")

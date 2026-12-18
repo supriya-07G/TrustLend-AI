@@ -355,6 +355,8 @@ def register_verify(body: VerifyRequest, request: Request, db: Session = Depends
 def resend_otp(body: ResendRequest, request: Request) -> dict[str, Any]:
     _require_demo_login()
     ch, acc = _get_challenge(body.challenge_id)
+    if ch.purpose == "transfer":
+        raise HTTPException(status_code=409, detail="Transfer codes can't be resent. Cancel and start the approval again.")
     _guard(acc.email, _client_ip(request))
     wait = int(ch.last_sent + otp.OTP_RESEND_COOLDOWN - time.time())
     if wait > 0:

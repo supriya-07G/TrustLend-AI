@@ -8,6 +8,7 @@ import { useToast } from "./ui";
 import Portals from "./pages/auth/Portals";
 import PortalLogin from "./pages/auth/PortalLogin";
 import StepUpModal from "./pages/auth/StepUpModal";
+import TransferApprovalModal from "./pages/auth/TransferApprovalModal";
 import { portalFor, portalForRole } from "./pages/auth/portalDefs";
 import Dashboard from "./pages/Dashboard";
 import Apply from "./pages/Apply";
@@ -179,6 +180,7 @@ export default function App() {
     <SessionCtx.Provider value={{ session, logout: () => logout() }}>
       <ChainBackdrop intensity={0.55} />
       <StepUpModal onGranted={(sec) => setStepUpUntil(Date.now() + sec * 1000)} />
+      <TransferApprovalModal />
       <div className="shell">
         <aside className="sidebar">
           <a className="brand" href="#/">

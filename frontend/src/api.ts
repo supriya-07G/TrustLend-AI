@@ -52,6 +52,14 @@ export function setStepUpHandler(fn: (() => Promise<boolean>) | null) {
   onStepUp = fn;
 }
 
+export interface TransferRequest { code: string; loan_id: string; amount: string; amount_display: string; message: string;
+  to: { borrower_id: string; name: string; business: string; label: string } }
+let onTransfer: ((t: TransferRequest) => Promise<boolean>) | null = null;
+/** Called on 428 transfer_approval_required (money leaving escrow); resolve true once approved. */
+export function setTransferHandler(fn: ((t: TransferRequest) => Promise<boolean>) | null) {
+  onTransfer = fn;
+}
+
 export function setToken(t: string) {
   token = t;
 }
@@ -98,6 +106,10 @@ export async function api<T = any>(
       stepUpPending = stepUpPending || onStepUp().finally(() => { stepUpPending = null; });
       if (await stepUpPending) return api<T>(path, { ...opts, _retried: true } as any);
       throw new ApiError(428, "Cancelled: this money action needs email verification.", body);
+    }
+    if (res.status === 428 && body?.detail?.code === "transfer_approval_required" && onTransfer && !(opts as any)._approved) {
+      if (await onTransfer(body.detail)) return api<T>(path, { ...opts, _approved: true } as any);
+      throw new ApiError(428, "Cancelled: releasing escrow funds needs your approval code.", body);
     }
     if (res.status === 401 && opts.asToken === undefined && onUnauthorized) onUnauthorized();
     throw new ApiError(res.status, detailText(body.detail) || `${res.status} ${res.statusText}`, body);
@@ -150,7 +162,7 @@ export const getPortals = () => api<PortalsResponse>("/auth/portals", { asToken:
 
 export interface OtpChallenge {
   mfa_required: true;
-  purpose?: "login" | "step_up" | "register";
+  purpose?: "login" | "step_up" | "register" | "transfer";
   method: "email_otp";
   challenge_id: string;
   sent_to: string;
@@ -227,3 +239,8 @@ export const when = (iso?: string) => {
 };
 export const humanize = (s?: string) =>
   (s || "").replace(/_/g, " ").toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+
+export const payoutApprovalStart = (loanId: string) =>
+  api<OtpChallenge & { transfer: { amount_display: string; to: TransferRequest["to"]; loan_id: string } }>(`/loans/${loanId}/disburse/approval`, { method: "POST" });
+export const payoutApprovalVerify = (loanId: string, challenge_id: string, code: string) =>
+  api<{ approved: boolean }>(`/loans/${loanId}/disburse/approval/verify`, { body: { challenge_id, code } });
