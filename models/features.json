@@ -1,0 +1,18 @@
+{
+  "model_name": "logistic_regression",
+  "model_version": "v1.0.0",
+  "features": [
+    "requested_amount",
+    "tenure_months",
+    "monthly_income",
+    "on_time_payments",
+    "late_payments",
+    "existing_debt",
+    "credit_history_months",
+    "late_ratio",
+    "debt_to_income",
+    "loan_to_annual_income"
+  ],
+  "dataset": "synthetic_credit_5000",
+  "disclaimer": "Hackathon demonstration model on synthetic data; not for real credit decisions."
+}
