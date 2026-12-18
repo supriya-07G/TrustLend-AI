@@ -14,10 +14,10 @@ import {
   Download,
   Plus,
   CircleCheck,
-  Wifi,
 } from "lucide-react";
-import "./backdrop.css";
+import FinanceScene from "./FinanceScene";
 import "./style.css";
+import "./finance.css";
 
 const money = (v: number) => "₹" + Number(v).toLocaleString("en-IN");
 const roles = ["borrower", "lender", "admin", "auditor"];
@@ -54,27 +54,6 @@ async function api(path: string, data?: any) {
     ? res.blob()
     : res.json();
 }
-function Card({ amount }) {
-  return (
-    <div className="art" aria-hidden="true">
-      <i />
-      <i />
-      <i />
-      <div className="card">
-        <strong>
-          <Layers /> TrustLend
-        </strong>
-        <Wifi />
-        <div className="chip" />
-        <div className="digits">
-          {amount ? money(amount) : "••••   ••••   2846"}
-        </div>
-        <small>DEMO ACCOUNT</small>
-        <span className="coin" />
-      </div>
-    </div>
-  );
-}
 function App() {
   const [role, R] = useState(""),
     [loans, L] = useState<any[]>([]),
@@ -109,7 +88,11 @@ function App() {
     }
   }
   async function refresh() {
-    L(await api("loans"));
+    L(
+      (await api("loans")).sort(
+        (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at),
+      ),
+    );
   }
   function login(r) {
     run(async () => {
@@ -284,7 +267,7 @@ function App() {
           {(!role || page === "Home") && (
             <>
               <div className="hero">
-                <Card amount={loan?.requested_amount} />
+                <FinanceScene role={role} loans={loans} />
                 <div className="intro">
                   <small>
                     <ShieldCheck />{" "}
@@ -295,21 +278,22 @@ function App() {
                   <h1>
                     {!role ? (
                       <>
-                        Borrow with
-                        <br />a clearer view.
+                        Lending with
+                        <br />
+                        clarity.
                       </>
                     ) : borrower ? (
                       <>
-                        Hello, Aarav.
+                        Your loans.
                         <br />
-                        {loan ? "Track your loan." : "Let’s get started."}
+                        {loan ? "Your payments." : "Your next step."}
                       </>
                     ) : role === "lender" ? (
                       "Lending desk"
                     ) : role === "admin" ? (
-                      "System overview"
+                      "Loan operations"
                     ) : (
-                      "Audit workspace"
+                      "Ledger review"
                     )}
                   </h1>
                   <p>
@@ -317,11 +301,11 @@ function App() {
                       ? "Follow a loan from the first request to the final payment."
                       : borrower
                         ? "Review your terms, documents and payments in one place."
-                        : loans.length +
-                          (loans.length === 1
-                            ? " application"
-                            : " applications") +
-                          " in this demo session."}
+                        : role === "lender"
+                          ? "Review applications, fund escrow and release approved loans."
+                          : role === "admin"
+                            ? "Monitor applications, documents and repayment activity."
+                            : "Inspect event history and check each record against the blockchain."}
                   </p>
                   <button
                     onClick={() =>

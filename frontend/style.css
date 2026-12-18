@@ -2,8 +2,8 @@
   box-sizing: border-box;
 }
 body {
-  background: #f6f6fb;
-  color: #1a1830;
+  background: #f2f6f9;
+  color: #102741;
   font:
     16px/1.5 Inter,
     Arial,
@@ -35,7 +35,7 @@ strong {
 em,
 strong svg {
   font-style: normal;
-  color: #5734ed;
+  color: #007e87;
 }
 svg {
   width: 20px;
@@ -53,7 +53,7 @@ select {
 button,
 .switch {
   cursor: pointer;
-  background: #5331e8;
+  background: #006977;
   color: white;
   border: 0;
   font-weight: 600;
@@ -86,8 +86,8 @@ header button,
 }
 .switch span {
   border-radius: 50%;
-  background: #e9e4ff;
-  color: #4521c2;
+  background: #d8f6f2;
+  color: #00636a;
   padding: 6px;
   width: 34px;
   text-align: center;
@@ -104,8 +104,8 @@ header button,
 }
 .active,
 .soft {
-  background: #eeeaff;
-  color: #4726d0;
+  background: #dcf5f4;
+  color: #00606c;
 }
 .soft {
   margin: 5px;
@@ -127,7 +127,7 @@ fieldset {
   overflow: hidden;
   border-radius: 30px;
   background-size: cover;
-  background-color: #4421df;
+  background-color: #04172b;
   color: white;
   padding: clamp(30px, 5vw, 70px);
 }
@@ -169,93 +169,6 @@ h2 {
   color: #241755;
   gap: 24px;
 }
-.art {
-  position: absolute;
-  right: 0;
-  top: 0;
-  width: 48%;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(ellipse, #c9a2ff88, transparent 69%);
-  perspective: 900px;
-}
-.art i {
-  position: absolute;
-  border: 1px solid #ffffff4a;
-  border-radius: 50%;
-  width: 125%;
-  height: 75%;
-  transform: rotate(-35deg);
-}
-.art i:nth-child(2) {
-  transform: rotate(-43deg);
-}
-.art i:nth-child(3) {
-  transform: rotate(-51deg);
-}
-.card {
-  width: 68%;
-  aspect-ratio: 1.6;
-  position: relative;
-  background:
-    linear-gradient(125deg, #ffffff55, transparent 40%),
-    linear-gradient(40deg, #190960, #6745ec 52%, #d5bcff);
-  border: 1px solid #fff9;
-  border-radius: 6%/10%;
-  box-shadow:
-    0 32px 45px #10073977,
-    inset 0 0 15px #fff3;
-  padding: 6%;
-  animation: float 6s ease-in-out infinite;
-  transform: rotate(-13deg);
-  overflow: hidden;
-}
-.card:after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(115deg, transparent 35%, #fff4, transparent 65%);
-  animation: shine 6s infinite;
-}
-.card > svg,
-.coin {
-  position: absolute;
-  right: 9%;
-  top: 16%;
-  transform: rotate(90deg);
-}
-.card strong,
-.card svg {
-  color: white;
-  font-size: clamp(14px, 1.6vw, 22px);
-}
-.chip {
-  width: 14%;
-  height: 15%;
-  background: linear-gradient(40deg, #edbd73, #fff4c6, #e8ae50);
-  border-radius: 5px;
-  margin: 7% 0 4%;
-}
-.digits {
-  font: clamp(15px, 1.65vw, 24px) monospace;
-  letter-spacing: 2px;
-}
-.card small {
-  color: #ded8ff;
-  font-size: 10px;
-  letter-spacing: 2px;
-  margin-top: 4%;
-}
-.coin {
-  top: auto;
-  bottom: 12%;
-  width: 10%;
-  aspect-ratio: 1;
-  background: #fff9;
-  border-radius: 50%;
-  box-shadow: 0 18px #fff6;
-}
 .tiles,
 .grid {
   display: grid;
@@ -291,7 +204,7 @@ section,
   color: inherit;
 }
 .tiles svg {
-  color: #5734ed;
+  color: #007e87;
   width: 27px;
   height: 27px;
 }
@@ -351,7 +264,7 @@ article,
 }
 article svg,
 .row svg {
-  color: #6743de;
+  color: #00727a;
 }
 .row {
   background: white;
@@ -380,26 +293,7 @@ aside {
 }
 progress {
   width: 100%;
-  accent-color: #5734ed;
-}
-@keyframes float {
-  0%,
-  100% {
-    transform: rotate(-13deg) rotateY(-12deg);
-  }
-  50% {
-    transform: translateY(-13px) rotate(-8deg) rotateY(10deg);
-  }
-}
-@keyframes shine {
-  0%,
-  25% {
-    transform: translateX(-100%);
-  }
-  65%,
-  100% {
-    transform: translateX(100%);
-  }
+  accent-color: #007e87;
 }
 @keyframes enter {
   from {
@@ -419,12 +313,6 @@ progress {
   .tiles {
     grid-template-columns: 1fr 1fr;
   }
-  .card {
-    width: 84%;
-  }
-  .card small {
-    display: none;
-  }
   .right {
     gap: 0;
   }
@@ -436,21 +324,8 @@ progress {
   .intro {
     width: 100%;
   }
-  .art {
-    position: relative;
-    width: 100%;
-    height: 205px;
-    margin: 0 auto 10px;
-    max-width: 310px;
-  }
-  .grid {
-    grid-template-columns: 1fr;
-  }
   .hero {
     padding: 20px 24px 30px;
-  }
-  .card {
-    width: 88%;
   }
   .tiles {
     gap: 10px;

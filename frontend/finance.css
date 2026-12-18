@@ -1,0 +1,256 @@
+.hero {
+  background:
+    radial-gradient(ellipse at 14% 115%, #064355, transparent 63%), #04172b;
+  padding: clamp(32px, 4vw, 58px);
+  border-radius: 24px;
+  box-shadow: 0 16px 32px -18px #00375566;
+}
+.intro {
+  width: 53%;
+}
+.intro h1 {
+  font-size: clamp(37px, 4.65vw, 66px);
+  font-weight: 600;
+}
+.intro small {
+  color: #79eee0;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-size: 12px;
+}
+.intro p {
+  max-width: 390px;
+  color: #cee1eb;
+}
+.intro button {
+  color: #002b39;
+  background: #77f2dc;
+}
+.visual {
+  position: absolute;
+  inset: 0 0 0 37%;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent, #000 36%);
+  container-type: size;
+}
+.scene {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(102%, 153cqh);
+  aspect-ratio: 1.5;
+  transform: translate(-50%, -50%);
+  background: url("./finance.webp") top left/200% 200%;
+  animation: focus 2s ease-out both;
+}
+.welcome .scene {
+  background-position: right top;
+}
+.borrower .scene {
+  background-position: left bottom;
+}
+.lender .scene {
+  background-position: right bottom;
+}
+.scene svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 0 7px cyan);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.orbit {
+  stroke-dasharray: 0.07 0.01 0.001 0.919;
+  animation: sweep 7s linear infinite;
+}
+.reverse {
+  animation-direction: reverse;
+  animation-duration: 10s;
+}
+.trace {
+  stroke-dasharray: 1;
+  animation: draw 4s ease-in-out infinite;
+}
+.bar {
+  transform-box: fill-box;
+  transform-origin: bottom;
+  animation: rise 3s ease-in-out infinite;
+  opacity: 0.7;
+}
+.spark {
+  transform-origin: 416px 115px;
+  animation: pulse 3s infinite;
+}
+.readout {
+  position: absolute;
+  right: 5%;
+  bottom: 7%;
+  background: #041c30da;
+  backdrop-filter: blur(16px);
+  padding: 12px 20px;
+  border: 1px solid #98effe66;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: #cfeaf2;
+  font-size: 13px;
+  box-shadow: 0 8px 26px #00162733;
+  animation: drift 5s ease-in-out infinite;
+}
+.readout svg {
+  color: #77f2dc;
+  width: 26px;
+  height: 26px;
+}
+.readout b {
+  display: block;
+  font-size: 24px;
+  color: white;
+  font-variant-numeric: tabular-nums;
+}
+.motion {
+  position: absolute;
+  right: 18px;
+  top: 18px;
+  border-radius: 50%;
+  background: #04172bbf;
+  border: 1px solid #fff5;
+  padding: 8px;
+}
+.motion svg {
+  width: 15px;
+  height: 15px;
+}
+.paused * {
+  animation-play-state: paused !important;
+}
+.tiles > *,
+article,
+aside,
+progress {
+  animation: enter 0.55s both;
+}
+.tiles > :nth-child(2) {
+  animation-delay: 0.08s;
+}
+.tiles > :nth-child(3) {
+  animation-delay: 0.16s;
+}
+.tiles > :nth-child(4) {
+  animation-delay: 0.24s;
+}
+.tiles button:hover {
+  border-color: #56bcb9;
+  background: #f9ffff;
+  translate: 0 -4px;
+}
+.tiles button {
+  transition:
+    translate 0.25s,
+    border-color 0.25s;
+}
+.tiles section {
+  border-top: 3px solid #188e94;
+}
+.tiles section h2 {
+  font-size: 30px;
+}
+aside:not(.error) {
+  border-left: 4px solid #12836c;
+}
+progress {
+  animation: fill 0.75s ease-out;
+  transform-origin: left;
+}
+input:focus-visible,
+button:focus-visible {
+  outline: 3px solid #17acb4;
+  outline-offset: 2px;
+}
+@keyframes fill {
+  from {
+    transform: scaleX(0);
+  }
+}
+@keyframes focus {
+  from {
+    transform: translate(-50%, -50%) scale(1.09);
+    opacity: 0.3;
+  }
+}
+@keyframes sweep {
+  to {
+    stroke-dashoffset: -1;
+  }
+}
+@keyframes draw {
+  0% {
+    stroke-dashoffset: 1;
+  }
+  50%,
+  75% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+@keyframes rise {
+  0%,
+  100% {
+    transform: scaleY(0.25);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+@keyframes pulse {
+  to {
+    transform: scale(5);
+    opacity: 0;
+  }
+}
+@keyframes drift {
+  50% {
+    transform: translateY(-7px);
+  }
+}
+@media (max-width: 760px) {
+  .hero {
+    padding: 0 22px 28px;
+  }
+  .visual {
+    position: relative;
+    inset: auto;
+    width: calc(100% + 44px);
+    margin: 0 -22px 6px;
+    aspect-ratio: 1.8;
+    mask-image: linear-gradient(black 74%, transparent);
+  }
+  .intro {
+    width: 100%;
+  }
+  .readout {
+    bottom: 17%;
+    padding: 6px 12px;
+    font-size: 11px;
+    right: 6%;
+  }
+  .readout b {
+    font-size: 18px;
+  }
+  .intro small {
+    font-size: 10px;
+  }
+  .tiles section {
+    padding: 14px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .motion {
+    display: none;
+  }
+}
