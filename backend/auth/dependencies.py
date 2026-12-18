@@ -9,6 +9,7 @@ from fastapi import Depends, Header, HTTPException, status
 from backend.core.config import settings
 from backend.core.schemas import InstitutionRole, Role, UserContext
 from backend.identity_proof.demo import verify as verify_ed25519_demo
+from backend.auth.accounts import revoked
 
 DEMO_USERS: dict[str, UserContext] = {
     "demo-borrower-token": UserContext(user_id="borrower_001", role=Role.BORROWER),
@@ -143,12 +144,15 @@ def get_current_user(
             # Verify P3 Ed25519 signed credential
             try:
                 claims = verify_ed25519_demo(token)
+                if revoked.is_revoked(claims.get("jti")):
+                    raise ValueError("signed out")
                 role = Role(claims["role"])
-                inst_id = "bank_issuing" if role == Role.LENDER else None
+                default_inst = "bank_issuing" if role == Role.LENDER else None
                 return UserContext(
                     user_id=claims["sub"],
                     role=role,
-                    institution_id=inst_id,
+                    institution_id=claims.get("inst", default_inst),
+                    institution_permissions=list(claims.get("perms", [])),
                     verified_identity=True,
                 )
             except Exception as exc:

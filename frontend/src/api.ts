@@ -104,6 +104,45 @@ export async function signIn(p: Persona): Promise<{ token: string; identity: any
   return { token: t, identity };
 }
 
+// ---------- role-based portal login ----------
+export type PortalKey = "borrower" | "lender" | "auditor" | "admin";
+
+export interface PortalInfo {
+  key: PortalKey;
+  label: string;
+  role: Role;
+  accounts: { email: string; name: string; title: string }[];
+}
+export interface PortalsResponse {
+  session_ttl_seconds: number;
+  max_failed_attempts: number;
+  lockout_seconds: number;
+  demo_password_hint: string | null;
+  portals: PortalInfo[];
+}
+export interface LoginResult {
+  token: string;
+  expires_at: number;
+  issued_at: number;
+  session_id: string;
+  user: {
+    user_id: string; email: string; name: string; title: string; role: Role;
+    persona_key: string; institution_id: string | null; permissions: string[];
+  };
+}
+
+export const getPortals = () => api<PortalsResponse>("/auth/portals", { asToken: "" });
+
+export function login(email: string, password: string, portal: PortalKey) {
+  return api<LoginResult>("/auth/login", { body: { email, password, portal }, asToken: "" });
+}
+
+/** Best effort: the server revokes the credential's id so it cannot be replayed. */
+export async function logoutSession(t: string) {
+  if (!t) return;
+  try { await api("/auth/logout", { method: "POST", asToken: t }); } catch {}
+}
+
 /** Decode the Ed25519 demo credential: base64url(json_claims || 64-byte signature). */
 export function decodeCredential(t: string): { claims: any; signatureHex: string } | null {
   try {
