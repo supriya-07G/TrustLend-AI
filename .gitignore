@@ -1,0 +1,39 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+.venv/
+env/
+.pytest_cache/
+
+# Node / Frontend / Hardhat
+node_modules/
+dist/
+build/
+.vite/
+frontend/dist/
+blockchain/cache/
+blockchain/artifacts/
+blockchain/typechain-types/
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Large datasets / temp
+*.csv
+*.parquet
+*.zip
+!sample_documents/**
