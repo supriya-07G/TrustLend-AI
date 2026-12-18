@@ -1,6 +1,6 @@
 """Seed TrustLend AI with realistic (fictional) Indian business lending scenarios.
 
-Eight synthetic MSMEs, traders, exporters, a clinic and an IT services firm, each with a
+Eight synthetic MSMEs (19 loans), traders, exporters, a clinic and an IT services firm, each with a
 borrowing limit, applying for commercial products (working capital, invoice discounting,
 equipment term loans, export packing credit, vehicle and healthcare finance) across every
 workflow stage, plus a live rate negotiation and two refusals that show the rules working:
@@ -197,6 +197,44 @@ SCENARIOS = [
          amount=350000, tenure=12, income=280000,
          history=dict(on_time_payments=10, late_payments=0, existing_debt=0, credit_history_months=18),
          docs=["Contract value: USD 38,000 over 9 months", "Team size: 14", "Monthly cloud spend: INR 1,10,000"]),
+    # ---- more lifecycle variety: sanction letters, a dispute, a resubmission and repeat business
+    dict(b="borrower_002", firm="Shah Textiles & Exports", city="Surat, GJ", product="WC", target="APPROVED",
+         purpose="Reactive dyes and polyester yarn stock for a 90-day domestic saree order book",
+         amount=500000, tenure=12, income=900000,
+         history=dict(on_time_payments=48, late_payments=0, existing_debt=600000, credit_history_months=96),
+         reason="Sanctioned within limit: 8-year relationship, nil DPD, stock statement monthly.",
+         docs=["Domestic order book: INR 62,00,000 (Mumbai and Kolkata wholesalers)", "Stock turnover: 6.1x per year"]),
+    dict(b="borrower_006", firm="CareFirst Diagnostics", city="Indore, MP", product="WC", target="DISPUTED",
+         purpose="Reagent and consumables stock for new corporate health-check contracts",
+         amount=400000, tenure=12, income=720000,
+         history=dict(on_time_payments=46, late_payments=0, existing_debt=300000, credit_history_months=84),
+         reason="Contracts with three Indore employers (synthetic); consumables move in under 30 days.",
+         dispute=("interest_rate", "Sanction letter shows 13.50% but the term sheet we agreed on said 12.75%. Please correct before we accept."),
+         docs=["Corporate contracts: 3 employers, 2,100 employees", "Reagent spend: INR 1,85,000 per month"]),
+    dict(b="borrower_007", firm="Malabar Spice Exports", city="Kochi, KL", product="PCFC", target="UNDER_REVIEW",
+         purpose="Resubmitted: pre-shipment credit for cardamom consignment, now LC-confirmed (Rotterdam importer)",
+         amount=650000, tenure=6, income=260000,
+         history=dict(on_time_payments=17, late_payments=6, existing_debt=520000, credit_history_months=33),
+         docs=["GSTR-3B: filed and current (all 12 months)", "Buyer LC: confirmed, EUR 7,600 (synthetic)",
+               "Spices Board registration: active (synthetic)"]),
+    dict(b="borrower_004", firm="Annapurna Millet Foods LLP", city="Coimbatore, TN", product="INV", target="CLOSED",
+         purpose="Discounting quick-commerce platform invoices (30-day settlement cycle)",
+         amount=250000, tenure=2, income=310000, repay=250000,
+         history=dict(on_time_payments=20, late_payments=1, existing_debt=150000, credit_history_months=36),
+         reason="Platform settlement reports reconcile with invoices; repaid on settlement.",
+         docs=["Invoices: 11 platform invoices, total INR 2,71,000", "Average settlement: 27 days"]),
+    dict(b="borrower_005", firm="Gill Agro Implements", city="Ludhiana, PB", product="EQ", target="ACTIVE",
+         purpose="CNC plasma cutter and robotic welding cell for rotavator blade line",
+         amount=1100000, tenure=48, income=380000, repay=32000,
+         history=dict(on_time_payments=52, late_payments=3, existing_debt=250000, credit_history_months=96),
+         reason="Cuts outsourced fabrication cost by ~18%; machine hypothecated; seasonal EMI holiday not needed.",
+         docs=["Outsourced fabrication spend FY 2025-26: INR 23,00,000", "Quotation: INR 12,40,000 (incl. GST)"]),
+    dict(b="borrower_008", firm="Brightpath Software Services", city="Kolkata, WB", product="MICRO", target="ACTIVE",
+         purpose="Laptops and UPS for four new developer hires",
+         amount=140000, tenure=18, income=280000, repay=8600,
+         history=dict(on_time_payments=10, late_payments=0, existing_debt=0, credit_history_months=18),
+         reason="Small ticket within platform default limit; founders' personal guarantee.",
+         docs=["Hiring letters: 4 (synthetic)", "Vendor quote: INR 1,52,000"]),
 ]
 
 
@@ -273,6 +311,14 @@ def seed_all() -> None:
             out.append((loan_id, "REJECTED", s["firm"], s["reason"][:80]))
             continue
 
+        if s["target"] == "APPROVED":
+            out.append((loan_id, "APPROVED", s["firm"], "sanctioned, awaiting borrower acceptance"))
+            continue
+        if s["target"] == "DISPUTED":
+            field, why = s["dispute"]
+            api(f"loans/{loan_id}/disputes", b_tok, {"disputed_field": field, "reason": why})
+            out.append((loan_id, "DISPUTED", s["firm"], f"borrower disputes {field}"))
+            continue
         api(f"loans/{loan_id}/accept", b_tok, {})
         prop = api(f"loans/{loan_id}/authorization/propose", MAKER, {
             "action_type": "DISBURSEMENT", "payload": {"amount": s["amount"]}, "reason": "Maker: sanction within limit and policy"})
@@ -288,6 +334,7 @@ def seed_all() -> None:
         out.append((loan_id, s["target"], s["firm"], s["purpose"][:70]))
 
     print()
+    print("  The 8 borrowers above all sign in with the shared demo password (DEMO_ACCOUNT_PASSWORD).")
     for row in out:
         print(f"  {row[0]:<16} {row[1]:<12} {row[2]:<32} {row[3]}")
 
