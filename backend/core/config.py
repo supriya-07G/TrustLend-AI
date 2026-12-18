@@ -48,10 +48,10 @@ class Settings:
 
     # Dual ML Model Artifacts (missing-model-safe)
     borrower_model_path: str = os.getenv(
-        "BORROWER_MODEL_PATH", "models/borrower/borrower_risk_model.pkl"
+        "BORROWER_MODEL_PATH", "models/borrower/portable_model.json"
     )
     lender_model_path: str = os.getenv(
-        "LENDER_MODEL_PATH", "models/lender/lender_risk_model.pkl"
+        "LENDER_MODEL_PATH", "models/lender/portable_model.json"
     )
     model_manifest_path: str = os.getenv("MODEL_MANIFEST_PATH", "models/manifest.json")
 

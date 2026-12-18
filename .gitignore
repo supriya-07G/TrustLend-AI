@@ -39,3 +39,4 @@ Thumbs.db
 *.db
 *.sqlite
 !sample_documents/**
+!models/**/*.csv

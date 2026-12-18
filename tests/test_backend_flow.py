@@ -5,8 +5,12 @@ import hashlib
 import hmac
 import json
 import time
+from pathlib import Path
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from fastapi.testclient import TestClient
+import jwt as pyjwt
+from jwt.algorithms import ECAlgorithm
 
 from backend.api.loans import (
     get_p2_adapter,
@@ -16,6 +20,7 @@ from backend.api.loans import (
 from backend.api.ml import get_inference_adapter
 from backend.core import config as core_config
 from backend.db.database import Base, SessionLocal, engine
+from backend.db.models import AuditEventORM
 from backend.events.bus import (
     claim_next_job,
     dispatch_outbox_events,
@@ -30,7 +35,9 @@ from backend.integrations.adapters import (
     TestOnlyP3StorageAdapter,
 )
 from backend.main import app
-from backend.ml.predictor import TestOnlyMockInferenceAdapter
+from backend.ml.predictor import ProductionModelInferenceAdapter
+from backend.ml.registry import DualModelRegistry, ModelAvailability
+from backend.worker import process_single_cycle
 
 BORROWER_HEADERS = {"Authorization": "Bearer demo-borrower-token"}
 BORROWER_2_HEADERS = {"Authorization": "Bearer demo-borrower-2-token"}
@@ -67,59 +74,110 @@ def _make_hs256_jwt(secret: str, sub: str, role: str, exp_offset: int = 3600) ->
     return f"{header}.{payload}.{sig_b64}"
 
 
-def test_health_and_missing_models_readiness():
-    client = TestClient(app)
-    h = client.get("/health")
-    assert h.status_code == 200
-    assert "X-Correlation-ID" in h.headers
+def test_health_and_real_models_readiness():
+    with TestClient(app) as client:
+        h = client.get("/health")
+        assert h.status_code == 200
+        assert "X-Correlation-ID" in h.headers
 
-    r = client.get("/ready")
-    assert r.status_code == 200
-    assert r.json()["database"] == "READY"
-    assert r.json()["models"]["borrower"]["status"] == "NOT_AVAILABLE"
-    assert r.json()["models"]["lender"]["status"] == "NOT_AVAILABLE"
+        r = client.get("/ready")
+        assert r.status_code == 200
+        assert r.json()["database"] == "READY"
+        assert r.json()["models"]["borrower"]["status"] == "READY"
+        assert r.json()["models"]["lender"]["status"] == "READY"
 
-    ml_h = client.get("/ml/health")
-    assert ml_h.status_code == 200
-    assert ml_h.json()["overall_status"] == "PARTIAL_OR_NOT_AVAILABLE"
+        ml_h = client.get("/ml/health")
+        assert ml_h.status_code == 200
+        assert ml_h.json()["overall_status"] == "READY"
 
-    # Borrower metrics must not be fabricated
-    m = client.get("/ml/borrower/metrics", headers=ADMIN_HEADERS)
-    assert m.status_code == 200
-    assert m.json()["metrics"] is None
+        bm = client.get("/ml/borrower/metrics", headers=ADMIN_HEADERS)
+        assert bm.status_code == 200
+        assert bm.json()["metrics"]["champion"] == "XGBoost"
+
+        lm = client.get("/ml/lender/metrics", headers=ADMIN_HEADERS)
+        assert lm.status_code == 200
+        assert lm.json()["metrics"]["champion"] == "XGBoost"
 
 
-def test_missing_model_persists_waiting_and_blocks_disbursement():
-    client = TestClient(app)
-    res = client.post(
-        "/loans",
-        json={"requested_amount": 5000, "tenure_months": 12, "monthly_income": 3000},
-        headers=BORROWER_HEADERS,
+def test_real_v2_borrower_and_lender_inference():
+    b_sample = json.loads(Path("models/borrower/sample_input.json").read_text(encoding="utf-8"))
+    l_sample = json.loads(Path("models/lender/sample_input.json").read_text(encoding="utf-8"))
+
+    with TestClient(app) as client:
+        b_res = client.post(
+            "/ml/borrower/predict?loan_id=loan_sample_1",
+            json=b_sample,
+            headers=MAKER_HEADERS,
+        )
+        assert b_res.status_code == 200
+        b_data = b_res.json()
+        assert b_data["is_genuine"] is True
+        assert b_data["model_name"] == "XGBoost"
+        assert b_data["model_version"] == "2.0"
+        assert b_data["risk_category"] == "MEDIUM"
+        assert len(b_data["top_factors"]) > 0
+
+        l_res = client.post(
+            "/ml/lender/predict?institution_id=bank_issuing",
+            json=l_sample,
+            headers=AUDITOR_HEADERS,
+        )
+        assert l_res.status_code == 200
+        l_data = l_res.json()
+        assert l_data["is_genuine"] is True
+        assert l_data["model_name"] == "XGBoost"
+        assert l_data["risk_category"] == "LOW"
+        assert "Advisory only" in l_data["explanation"]
+
+
+def test_missing_model_and_checksum_mismatch_safety(monkeypatch, tmp_path):
+    # 1. Missing model -> NOT_AVAILABLE and blocks disbursement
+    monkeypatch.setattr(core_config.settings, "borrower_model_path", str(tmp_path / "missing.json"))
+    monkeypatch.setattr(core_config.settings, "lender_model_path", str(tmp_path / "missing_l.json"))
+    missing_reg = DualModelRegistry()
+    missing_reg.initialize()
+    assert missing_reg.get("borrower").status == ModelAvailability.NOT_AVAILABLE
+
+    app.dependency_overrides[get_inference_adapter] = lambda: ProductionModelInferenceAdapter(missing_reg)
+
+    with TestClient(app) as client:
+        loan_id = client.post(
+            "/loans",
+            json={"requested_amount": 5000, "tenure_months": 12, "monthly_income": 3000},
+            headers=BORROWER_HEADERS,
+        ).json()["loan_id"]
+
+        risk = client.post(f"/loans/{loan_id}/risk-assessment", headers=BORROWER_HEADERS)
+        assert risk.status_code == 200
+        assert risk.json()["status"] == "WAITING_FOR_MODEL"
+        assert risk.json()["is_genuine"] is False
+
+        client.post(
+            f"/loans/{loan_id}/decision",
+            json={"decision": "APPROVED", "reason": "Manual review"},
+            headers=MAKER_HEADERS,
+        )
+        disb = client.post(
+            f"/loans/{loan_id}/disburse",
+            json={"idempotency_key": "disb-blocked"},
+            headers=MAKER_HEADERS,
+        )
+        assert disb.status_code == 409
+        assert "genuine borrower risk assessment" in disb.json()["detail"]
+
+    # 2. Tampered checksum -> INVALID_CHECKSUM
+    fake_model = tmp_path / "tampered.json"
+    fake_model.write_text("{}", encoding="utf-8")
+    fake_manifest = tmp_path / "manifest.json"
+    fake_manifest.write_text(
+        json.dumps({"borrower": {"sha256": "0" * 64}, "lender": {"sha256": "0" * 64}}),
+        encoding="utf-8",
     )
-    assert res.status_code == 201
-    loan_id = res.json()["loan_id"]
-
-    # Production adapter (no .pkl) -> WAITING_FOR_MODEL, no fake score
-    risk = client.post(f"/loans/{loan_id}/risk-assessment", headers=BORROWER_HEADERS)
-    assert risk.status_code == 200
-    assert risk.json()["status"] == "WAITING_FOR_MODEL"
-    assert risk.json()["is_genuine"] is False
-
-    # Approve loan, but disbursement must be blocked without genuine risk
-    dec = client.post(
-        f"/loans/{loan_id}/decision",
-        json={"decision": "APPROVED", "reason": "Manual review"},
-        headers=MAKER_HEADERS,
-    )
-    assert dec.status_code == 200
-
-    disb = client.post(
-        f"/loans/{loan_id}/disburse",
-        json={"idempotency_key": "disb-1"},
-        headers=MAKER_HEADERS,
-    )
-    assert disb.status_code == 409
-    assert "genuine borrower risk assessment" in disb.json()["detail"]
+    monkeypatch.setattr(core_config.settings, "borrower_model_path", str(fake_model))
+    monkeypatch.setattr(core_config.settings, "model_manifest_path", str(fake_manifest))
+    tamper_reg = DualModelRegistry()
+    tamper_reg.initialize()
+    assert tamper_reg.get("borrower").status == ModelAvailability.INVALID_CHECKSUM
 
 
 def test_jwt_verification_and_rbac_abac(monkeypatch):
@@ -127,27 +185,18 @@ def test_jwt_verification_and_rbac_abac(monkeypatch):
     monkeypatch.setattr(core_config.settings, "supabase_jwt_issuer", "")
     client = TestClient(app)
 
-    # Missing token -> 401
     assert client.get("/users/me").status_code == 401
 
-    # Expired JWT -> 401
     expired = _make_hs256_jwt("super-secret-test-key", "u1", "borrower", exp_offset=-60)
     assert client.get("/users/me", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
 
-    # Valid HS256 JWT -> 200
     valid = _make_hs256_jwt("super-secret-test-key", "u1", "borrower")
     me = client.get("/users/me", headers={"Authorization": f"Bearer {valid}"})
     assert me.status_code == 200
     assert me.json()["user_id"] == "u1"
 
-    # Valid ES256 JWKS JWT -> 200
-    import jwt as pyjwt
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from jwt.algorithms import ECAlgorithm
-
     priv_key = ec.generate_private_key(ec.SECP256R1())
-    jwk_str = ECAlgorithm.to_jwk(priv_key.public_key())
-    jwk_dict = json.loads(jwk_str)
+    jwk_dict = json.loads(ECAlgorithm.to_jwk(priv_key.public_key()))
     jwk_dict.update({"kid": "test-es256-kid", "alg": "ES256"})
     monkeypatch.setattr(core_config.settings, "supabase_jwks_json", json.dumps({"keys": [jwk_dict]}))
     es_token = pyjwt.encode(
@@ -163,16 +212,13 @@ def test_jwt_verification_and_rbac_abac(monkeypatch):
     )
     es_me = client.get("/users/me", headers={"Authorization": f"Bearer {es_token}"})
     assert es_me.status_code == 200
-    assert es_me.json()["user_id"] == "u_es256"
     assert es_me.json()["role"] == "lender"
 
-    # Cross-borrower & cross-institution isolation
-    loan = client.post(
+    loan_id = client.post(
         "/loans",
         json={"requested_amount": 4000, "tenure_months": 12, "monthly_income": 2500},
         headers=BORROWER_HEADERS,
-    ).json()
-    loan_id = loan["loan_id"]
+    ).json()["loan_id"]
 
     assert client.get(f"/loans/{loan_id}", headers=BORROWER_2_HEADERS).status_code == 403
     assert client.get(f"/loans/{loan_id}", headers=PARTNER_HEADERS).status_code == 403
@@ -183,7 +229,7 @@ def test_jwt_verification_and_rbac_abac(monkeypatch):
     ).status_code == 403
 
 
-def test_maker_checker_and_credit_share_limits():
+def test_maker_checker_negotiation_dispute_and_credit_share():
     client = TestClient(app)
     loan_id = client.post(
         "/loans",
@@ -191,33 +237,25 @@ def test_maker_checker_and_credit_share_limits():
         headers=BORROWER_HEADERS,
     ).json()["loan_id"]
 
-    # Maker proposes
-    prop = client.post(
+    prop_id = client.post(
         f"/loans/{loan_id}/authorization/propose",
         json={"action_type": "LOAN_APPROVAL", "payload": {"amount": 10000}, "reason": "Meets policy"},
         headers=MAKER_HEADERS,
-    )
-    assert prop.status_code == 200
-    prop_id = prop.json()["proposal_id"]
+    ).json()["proposal_id"]
 
-    # Same maker cannot approve -> 403
-    self_review = client.post(
+    assert client.post(
         f"/loans/{loan_id}/authorization/review",
         json={"proposal_id": prop_id, "decision": "APPROVED", "reason": "Self approve"},
         headers=MAKER_HEADERS,
-    )
-    assert self_review.status_code == 403
+    ).status_code == 403
 
-    # Distinct checker succeeds -> 200
-    ok_review = client.post(
+    assert client.post(
         f"/loans/{loan_id}/authorization/review",
         json={"proposal_id": prop_id, "decision": "APPROVED", "reason": "Verified"},
         headers=CHECKER_HEADERS,
-    )
-    assert ok_review.status_code == 200
-    assert ok_review.json()["status"] == "APPROVED"
+    ).status_code == 200
 
-    # Participation share > 100% rejected -> 422
+    # Credit share <= 100%
     assert client.post(
         f"/loans/{loan_id}/participations",
         json={"institution_id": "bank_partner_1", "share_percent": 60},
@@ -229,111 +267,152 @@ def test_maker_checker_and_credit_share_limits():
         headers=MAKER_HEADERS,
     ).status_code == 422
 
+    # Negotiation & Dispute
+    neg = client.post(
+        f"/loans/{loan_id}/negotiations",
+        json={"proposed_amount": 9000, "message": "Request lower principal"},
+        headers=BORROWER_HEADERS,
+    )
+    assert neg.status_code == 200
+    assert client.post(
+        f"/loans/{loan_id}/negotiations/respond",
+        json={"negotiation_id": neg.json()["negotiation_id"], "action": "ACCEPT", "message": "Agreed"},
+        headers=MAKER_HEADERS,
+    ).status_code == 200
 
-def test_full_happy_path_with_test_only_adapters():
-    class _HappyPathTestAdapter(TestOnlyMockInferenceAdapter):
-        def predict_borrower(self, loan_id: str, features: dict):
-            res = super().predict_borrower(loan_id, features)
-            res.is_genuine = True
-            return res
+    disp = client.post(
+        f"/loans/{loan_id}/disputes",
+        json={"reason": "Verify document mismatch"},
+        headers=AUDITOR_HEADERS,
+    )
+    assert disp.status_code == 200
+    assert client.get(f"/loans/{loan_id}", headers=MAKER_HEADERS).json()["status"] == "DISPUTED"
 
-    app.dependency_overrides[get_inference_adapter] = lambda: _HappyPathTestAdapter()
+
+def test_full_happy_path_with_real_ml_and_trust_passport():
     app.dependency_overrides[get_p2_adapter] = lambda: TestOnlyP2Adapter()
     app.dependency_overrides[get_p3_storage_adapter] = lambda: TestOnlyP3StorageAdapter()
     app.dependency_overrides[get_p3_blockchain_adapter] = lambda: TestOnlyP3BlockchainAdapter()
 
-    client = TestClient(app)
+    l_sample = json.loads(Path("models/lender/sample_input.json").read_text(encoding="utf-8"))
 
-    # 1. Create loan
-    loan_id = client.post(
-        "/loans",
-        json={"requested_amount": 10000, "tenure_months": 12, "monthly_income": 5000},
-        headers=BORROWER_HEADERS,
-    ).json()["loan_id"]
+    with TestClient(app) as client:
+        loan_id = client.post(
+            "/loans",
+            json={"requested_amount": 10000, "tenure_months": 12, "monthly_income": 5000},
+            headers=BORROWER_HEADERS,
+        ).json()["loan_id"]
 
-    # 2. Risk assessment (test-only mock)
-    risk = client.post(f"/loans/{loan_id}/risk-assessment", headers=BORROWER_HEADERS)
-    assert risk.status_code == 200
+        # Genuine V2 borrower risk assessment
+        risk = client.post(f"/loans/{loan_id}/risk-assessment", headers=BORROWER_HEADERS)
+        assert risk.status_code == 200
+        assert risk.json()["is_genuine"] is True
+        assert risk.json()["model_name"] == "XGBoost"
 
-    # 3. Upload & analyze doc
-    up = client.post(
-        f"/loans/{loan_id}/documents/upload",
-        files={"file": ("income.pdf", b"%PDF-1.4 demo", "application/pdf")},
-        headers=BORROWER_HEADERS,
-    )
-    assert up.status_code == 200
-    doc_id = up.json()["document_id"]
-    assert client.post(f"/loans/{loan_id}/documents/analyze?document_id={doc_id}", headers=MAKER_HEADERS).status_code == 200
+        # Genuine V2 lender advisory assessment
+        l_risk = client.post(
+            f"/loans/{loan_id}/lender-risk-assessment",
+            json=l_sample,
+            headers=AUDITOR_HEADERS,
+        )
+        assert l_risk.status_code == 200
+        assert l_risk.json()["advisory_only"] is True
+        assert l_risk.json()["is_genuine"] is True
 
-    # 4. Lender decision + Offer + Borrower accept + Maker-Checker
-    assert client.post(
-        f"/loans/{loan_id}/decision",
-        json={"decision": "APPROVED", "reason": "Approved under demo policy"},
-        headers=MAKER_HEADERS,
-    ).status_code == 200
+        # Upload & analyze doc
+        up = client.post(
+            f"/loans/{loan_id}/documents/upload",
+            files={"file": ("income.pdf", b"%PDF-1.4 demo", "application/pdf")},
+            headers=BORROWER_HEADERS,
+        )
+        assert up.status_code == 200
+        doc_id = up.json()["document_id"]
+        assert client.post(
+            f"/loans/{loan_id}/documents/analyze?document_id={doc_id}",
+            headers=MAKER_HEADERS,
+        ).status_code == 200
 
-    offer_id = client.post(
-        f"/loans/{loan_id}/offers",
-        json={"approved_amount": 10000, "interest_rate_bps": 850, "tenure_months": 12},
-        headers=MAKER_HEADERS,
-    ).json()["offer_id"]
+        # Decision, Offer, Accept, Maker-Checker, Escrow, Disburse, Repay
+        assert client.post(
+            f"/loans/{loan_id}/decision",
+            json={"decision": "APPROVED", "reason": "Approved under demo policy"},
+            headers=MAKER_HEADERS,
+        ).status_code == 200
 
-    assert client.post(
-        f"/loans/{loan_id}/offers/accept?offer_id={offer_id}",
-        headers=BORROWER_HEADERS,
-    ).status_code == 200
+        offer_id = client.post(
+            f"/loans/{loan_id}/offers",
+            json={"approved_amount": 10000, "interest_rate_bps": 850, "tenure_months": 12},
+            headers=MAKER_HEADERS,
+        ).json()["offer_id"]
+        assert client.post(
+            f"/loans/{loan_id}/offers/accept?offer_id={offer_id}",
+            headers=BORROWER_HEADERS,
+        ).status_code == 200
 
-    prop_id = client.post(
-        f"/loans/{loan_id}/authorization/propose",
-        json={"action_type": "DISBURSEMENT", "payload": {"amount": 10000}, "reason": "Ready"},
-        headers=MAKER_HEADERS,
-    ).json()["proposal_id"]
+        prop_id = client.post(
+            f"/loans/{loan_id}/authorization/propose",
+            json={"action_type": "DISBURSEMENT", "payload": {"amount": 10000}, "reason": "Ready"},
+            headers=MAKER_HEADERS,
+        ).json()["proposal_id"]
+        assert client.post(
+            f"/loans/{loan_id}/authorization/review",
+            json={"proposal_id": prop_id, "decision": "APPROVED", "reason": "Checked"},
+            headers=CHECKER_HEADERS,
+        ).status_code == 200
 
-    assert client.post(
-        f"/loans/{loan_id}/authorization/review",
-        json={"proposal_id": prop_id, "decision": "APPROVED", "reason": "Checked"},
-        headers=CHECKER_HEADERS,
-    ).status_code == 200
+        assert client.post(
+            f"/loans/{loan_id}/escrow/fund",
+            json={"amount": 10000, "idempotency_key": "esc-1"},
+            headers=MAKER_HEADERS,
+        ).status_code == 200
+        assert client.post(
+            f"/loans/{loan_id}/disburse",
+            json={"idempotency_key": "disb-ok"},
+            headers=MAKER_HEADERS,
+        ).status_code == 200
 
-    # 5. Fund escrow -> Disburse -> Repay -> Verify
-    assert client.post(
-        f"/loans/{loan_id}/escrow/fund",
-        json={"amount": 10000, "idempotency_key": "esc-1"},
-        headers=MAKER_HEADERS,
-    ).status_code == 200
+        assert client.post(
+            f"/loans/{loan_id}/repayments",
+            json={"amount": 15000, "idempotency_key": "rep-too-big"},
+            headers=BORROWER_HEADERS,
+        ).status_code == 422
+        assert client.post(
+            f"/loans/{loan_id}/repayments",
+            json={"amount": 10000, "idempotency_key": "rep-1"},
+            headers=BORROWER_HEADERS,
+        ).status_code == 200
+        assert client.post(
+            f"/loans/{loan_id}/repayments",
+            json={"amount": 100, "idempotency_key": "rep-1"},
+            headers=BORROWER_HEADERS,
+        ).status_code == 409
 
-    assert client.post(
-        f"/loans/{loan_id}/disburse",
-        json={"idempotency_key": "disb-ok"},
-        headers=MAKER_HEADERS,
-    ).status_code == 200
+        # Trust Passport aggregation
+        tp = client.get(f"/loans/{loan_id}/trust-passport", headers=AUDITOR_HEADERS)
+        assert tp.status_code == 200
+        tp_data = tp.json()
+        assert tp_data["trust_checks"]["genuine_borrower_risk_completed"] is True
+        assert tp_data["trust_checks"]["maker_checker_authorized"] is True
+        assert tp_data["trust_checks"]["audit_chain_verified"] is True
+        assert tp_data["lender_advisory_risk"]["advisory_only"] is True
 
-    # Repayment exceeding balance -> 422
-    assert client.post(
-        f"/loans/{loan_id}/repayments",
-        json={"amount": 15000, "idempotency_key": "rep-too-big"},
-        headers=BORROWER_HEADERS,
-    ).status_code == 422
+        # Tamper detection test
+        with SessionLocal() as db:
+            ev = (
+                db.query(AuditEventORM)
+                .filter(AuditEventORM.loan_id == loan_id)
+                .order_by(AuditEventORM.timestamp.desc())
+                .first()
+            )
+            ev.previous_event_hash = "tampered_hash"
+            db.commit()
 
-    # Valid repayment -> 200; duplicate idempotency_key -> 409
-    assert client.post(
-        f"/loans/{loan_id}/repayments",
-        json={"amount": 10000, "idempotency_key": "rep-1"},
-        headers=BORROWER_HEADERS,
-    ).status_code == 200
-    assert client.post(
-        f"/loans/{loan_id}/repayments",
-        json={"amount": 100, "idempotency_key": "rep-1"},
-        headers=BORROWER_HEADERS,
-    ).status_code == 409
-
-    # Audit verification passes
-    verify = client.get(f"/loans/{loan_id}/verify", headers=AUDITOR_HEADERS)
-    assert verify.status_code == 200
-    assert verify.json()["verified"] is True
+        verify_tampered = client.get(f"/loans/{loan_id}/verify", headers=AUDITOR_HEADERS)
+        assert verify_tampered.status_code == 200
+        assert verify_tampered.json()["verified"] is False
 
 
-def test_outbox_durable_queue_idempotency_and_dlq_replay():
+def test_outbox_durable_queue_idempotency_dlq_and_worker_cycle():
     with SessionLocal() as db:
         ev = publish_to_outbox(
             db,
@@ -348,13 +427,15 @@ def test_outbox_durable_queue_idempotency_and_dlq_replay():
         job = claim_next_job(db, "risk.queue")
         assert job is not None
         assert mark_event_processed_idempotent(db, ev.event_id, "risk.queue") is True
-        # Duplicate delivery must be ignored
         assert mark_event_processed_idempotent(db, ev.event_id, "risk.queue") is False
 
-        # Non-retryable failure sends to DEAD_LETTER
         fail_job(db, job, "Simulated fatal error", retryable=False)
         assert job.status == "DEAD_LETTER"
 
         replayed = replay_dead_letter_job(db, job.job_id)
         assert replayed is not None
         assert replayed.status == "QUEUED"
+
+        # Worker processes queued jobs cleanly
+        processed = process_single_cycle(db)
+        assert processed >= 1

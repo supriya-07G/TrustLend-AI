@@ -1,0 +1,28 @@
+{
+  "required_keys": [
+    "ASSET",
+    "LIAB",
+    "DEP",
+    "EQTOT",
+    "NETINC",
+    "CHBAL",
+    "LNLSNET",
+    "NAASSET",
+    "COREDEP",
+    "ROA",
+    "ROE",
+    "NIMY",
+    "report_quarter",
+    "asset_growth_yoy",
+    "deposit_growth_yoy"
+  ],
+  "optional_keys": [
+    "equity_ratio_change",
+    "cash_ratio_change",
+    "roa_change",
+    "deposit_growth_qoq"
+  ],
+  "type": "numeric or null; core amounts required",
+  "units": "FDIC thousands of USD; quarterly reporting; NETINC year-to-date; ROA/ROE/NIMY as reported; growth decimal",
+  "history_aggregates_required_as_keys": false
+}

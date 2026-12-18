@@ -32,7 +32,13 @@ Implement `DocumentIntelligenceAdapter` in `backend/integrations/adapters.py`:
    - `record_repayment(loan_id, amount, idempotency_key) -> ChainActionResult`
    - Wire via `backend.api.loans.get_p3_blockchain_adapter`.
 
-## 5. Error Codes
+## 5. Trust Passport & Dual ML Endpoints
+- `GET /loans/{id}/trust-passport`: Aggregated evidence endpoint returning workflow status, genuine borrower risk, advisory lender risk, stored document CIDs/hashes, maker-checker authorization status, participations, advisories, and hash-linked audit verification.
+- `POST /loans/{id}/risk-assessment`: Runs Borrower V2 XGBoost model (`models/borrower/portable_model.json`).
+- `POST /loans/{id}/lender-risk-assessment`: Runs Lender V2 XGBoost model (`models/lender/portable_model.json`) as **advisory only**.
+- `POST /ml/borrower/predict` & `POST /ml/lender/predict`: Direct schema-validated model endpoints.
+
+## 6. Error Codes
 - `401`: Missing, invalid, or expired token.
 - `403`: Role, institution, ownership, or maker-checker violation.
 - `404`: Resource not found.

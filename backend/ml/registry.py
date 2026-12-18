@@ -1,6 +1,7 @@
 """Missing-model-safe dual ML model registry and checksum-verified loader."""
 
 import hashlib
+import importlib.util
 import json
 from dataclasses import dataclass, field
 from enum import Enum
@@ -30,6 +31,7 @@ class LoadedModelEntry:
     metrics: dict[str, Any] = field(default_factory=dict)
     error_message: Optional[str] = None
     pipeline: Any = None
+    predict_module: Any = None
 
 
 def compute_sha256(path: Path) -> str:
@@ -38,6 +40,18 @@ def compute_sha256(path: Path) -> str:
         for chunk in iter(lambda: f.read(65536), b""):
             h.update(chunk)
     return h.hexdigest()
+
+
+def _load_predict_module(model_dir: Path, model_key: str) -> Any:
+    predict_py = model_dir / "predict.py"
+    if not predict_py.exists():
+        return None
+    spec = importlib.util.spec_from_file_location(f"trustlend_ml_{model_key}_predict", predict_py)
+    if spec is None or spec.loader is None:
+        return None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 class DualModelRegistry:
@@ -91,7 +105,22 @@ class DualModelRegistry:
             return entry
 
         try:
-            entry.pipeline = joblib.load(path)
+            mod = _load_predict_module(path.parent, key)
+            entry.predict_module = mod
+            if path.suffix == ".json" and mod is not None:
+                entry.pipeline = mod.load_model(path)
+                # Verify native_model.ubj checksum against manifest if specified
+                expected_native_sha = manifest_meta.get("native_sha256")
+                native_file = path.parent / entry.pipeline.get("native_file", "native_model.ubj")
+                if expected_native_sha and native_file.exists():
+                    actual_native_sha = compute_sha256(native_file)
+                    if actual_native_sha != expected_native_sha:
+                        entry.status = ModelAvailability.INVALID_CHECKSUM
+                        entry.error_message = "Native model SHA-256 checksum mismatch against manifest"
+                        entry.pipeline = None
+                        return entry
+            else:
+                entry.pipeline = joblib.load(path)
             entry.status = ModelAvailability.READY
         except Exception as exc:
             entry.status = ModelAvailability.LOAD_ERROR

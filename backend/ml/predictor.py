@@ -1,4 +1,4 @@
-"""Missing-model-safe inference service with test-only DI adapter support."""
+"""Missing-model-safe dual inference service backed by native XGBoost portable bundles."""
 
 from typing import Any, Protocol
 import pandas as pd
@@ -10,6 +10,24 @@ from backend.core.schemas import (
     TopFactor,
 )
 from backend.ml.registry import DualModelRegistry, ModelAvailability, model_registry
+
+BORROWER_HISTORY_KEYS = [
+    "DAYS_EMPLOYED",
+    "prior_credit_count",
+    "max_overdue_days",
+    "outstanding_debt",
+    "late_payment_ratio",
+    "paid_installment_count",
+    "bureau_delinquent_month_ratio",
+    "previous_refusal_ratio",
+    "pos_mean_days_past_due",
+    "card_mean_utilization",
+    "active_credit_count",
+    "mean_credit_amount",
+    "mean_overdue_amount",
+    "mean_payment_delay",
+    "mean_payment_shortfall",
+]
 
 
 class ModelUnavailableError(RuntimeError):
@@ -23,8 +41,86 @@ class RiskInferenceAdapter(Protocol):
     ) -> LenderRiskPredictionResponse: ...
 
 
+def _opt_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    return float(val)
+
+
+def _map_borrower_payload(features: dict[str, Any]) -> dict[str, Any]:
+    """Map either Home Credit native features or LoanApplication fields into V2 schema.
+
+    Missing historical aggregates remain None (never fabricated); predict.py imputes with
+    training medians cleanly.
+    """
+    if "AMT_INCOME_TOTAL" in features and "AMT_CREDIT" in features and "AMT_ANNUITY" in features:
+        mapped = dict(features)
+        for k in ["AMT_GOODS_PRICE", *BORROWER_HISTORY_KEYS]:
+            mapped.setdefault(k, None)
+        return mapped
+
+    monthly_income = float(features.get("monthly_income", 0))
+    requested_amount = float(features.get("requested_amount", 0))
+    tenure_months = max(int(features.get("tenure_months", 12)), 1)
+
+    on_time = features.get("on_time_payments")
+    late = features.get("late_payments")
+    late_ratio = None
+    paid_count = None
+    if on_time is not None and late is not None and (int(on_time) + int(late)) > 0:
+        late_ratio = float(late) / float(int(on_time) + int(late))
+        paid_count = int(on_time) + int(late)
+
+    raw_debt = (
+        features.get("existing_debt")
+        if features.get("existing_debt") is not None
+        else features.get("outstanding_debt")
+    )
+
+    mapped: dict[str, Any] = {
+        "AMT_INCOME_TOTAL": monthly_income * 12.0,
+        "AMT_CREDIT": requested_amount,
+        "AMT_ANNUITY": (requested_amount / tenure_months) * 12.0,
+        "AMT_GOODS_PRICE": requested_amount,
+        "DAYS_EMPLOYED": _opt_float(features.get("DAYS_EMPLOYED")),
+        "prior_credit_count": _opt_float(features.get("prior_credit_count")),
+        "max_overdue_days": _opt_float(features.get("max_overdue_days")),
+        "outstanding_debt": _opt_float(raw_debt),
+        "late_payment_ratio": _opt_float(features.get("late_payment_ratio"))
+        if features.get("late_payment_ratio") is not None
+        else late_ratio,
+        "paid_installment_count": _opt_float(features.get("paid_installment_count"))
+        if features.get("paid_installment_count") is not None
+        else (float(paid_count) if paid_count is not None else None),
+        "bureau_delinquent_month_ratio": _opt_float(features.get("bureau_delinquent_month_ratio")),
+        "previous_refusal_ratio": _opt_float(features.get("previous_refusal_ratio")),
+        "pos_mean_days_past_due": _opt_float(features.get("pos_mean_days_past_due")),
+        "card_mean_utilization": _opt_float(features.get("card_mean_utilization")),
+        "active_credit_count": _opt_float(features.get("active_credit_count")),
+        "mean_credit_amount": _opt_float(features.get("mean_credit_amount")),
+        "mean_overdue_amount": _opt_float(features.get("mean_overdue_amount")),
+        "mean_payment_delay": _opt_float(features.get("mean_payment_delay")),
+        "mean_payment_shortfall": _opt_float(features.get("mean_payment_shortfall")),
+    }
+    return mapped
+
+
+def _to_top_factors(raw_factors: list[dict[str, Any]]) -> list[TopFactor]:
+    out: list[TopFactor] = []
+    for f in raw_factors:
+        direction = "increases_risk" if f.get("direction") == "increases" else "decreases_risk"
+        out.append(
+            TopFactor(
+                feature=str(f["feature"]),
+                importance_or_contribution=round(float(abs(f.get("contribution", 0.0))), 6),
+                direction=direction,
+            )
+        )
+    return out
+
+
 class ProductionModelInferenceAdapter:
-    """Runs genuine loaded joblib pipelines; never fabricates scores."""
+    """Runs genuine loaded V2 portable XGBoost bundles; never fabricates scores."""
 
     def __init__(self, registry: DualModelRegistry = model_registry) -> None:
         self.registry = registry
@@ -35,13 +131,31 @@ class ProductionModelInferenceAdapter:
             raise ModelUnavailableError(
                 f"Borrower risk model is {entry.status.value}: {entry.error_message}"
             )
-        expected_cols = entry.input_schema.get("features") or list(features.keys())
+
+        if entry.predict_module is not None and isinstance(entry.pipeline, dict):
+            mapped = _map_borrower_payload(features)
+            raw = entry.predict_module.predict(mapped, entry.pipeline)
+            score_pct = round(float(raw["risk_score"]) * 100.0, 4)
+            return MLPredictionResponse(
+                loan_id=loan_id,
+                risk_category=RiskCategory(raw["risk_category"]),
+                risk_score=score_pct,
+                model_name=str(raw["model_name"]),
+                model_version=str(raw["model_version"]),
+                top_factors=_to_top_factors(raw.get("top_factors", [])),
+                explanation=str(raw["explanation"]),
+                disclaimer=str(raw.get("disclaimer", "demo risk indication only")),
+                is_genuine=True,
+            )
+
+        # Generic sklearn pipeline fallback
+        expected_cols = entry.input_schema.get("required_keys") or list(features.keys())
         missing = [c for c in expected_cols if c not in features]
         if missing:
             raise ValueError(f"Missing required borrower model features: {missing}")
         df = pd.DataFrame([[features[c] for c in expected_cols]], columns=expected_cols)
         prob = float(entry.pipeline.predict_proba(df)[0][1])
-        score = round(prob * 100.0, 2)
+        score = round(prob * 100.0, 4)
         category = (
             RiskCategory.LOW
             if prob < 0.30
@@ -66,13 +180,29 @@ class ProductionModelInferenceAdapter:
             raise ModelUnavailableError(
                 f"Lender institutional risk model is {entry.status.value}: {entry.error_message}"
             )
-        expected_cols = entry.input_schema.get("features") or list(features.keys())
+
+        if entry.predict_module is not None and isinstance(entry.pipeline, dict):
+            raw = entry.predict_module.predict(dict(features), entry.pipeline)
+            score_pct = round(float(raw["risk_score"]) * 100.0, 4)
+            return LenderRiskPredictionResponse(
+                institution_id=institution_id,
+                risk_category=RiskCategory(raw["risk_category"]),
+                risk_score=score_pct,
+                model_name=str(raw["model_name"]),
+                model_version=str(raw["model_version"]),
+                top_factors=_to_top_factors(raw.get("top_factors", [])),
+                explanation=f"Advisory only — {raw['explanation']}",
+                disclaimer=str(raw.get("disclaimer", "demo institutional risk indication only")),
+                is_genuine=True,
+            )
+
+        expected_cols = entry.input_schema.get("required_keys") or list(features.keys())
         missing = [c for c in expected_cols if c not in features]
         if missing:
             raise ValueError(f"Missing required lender model features: {missing}")
         df = pd.DataFrame([[features[c] for c in expected_cols]], columns=expected_cols)
         prob = float(entry.pipeline.predict_proba(df)[0][1])
-        score = round(prob * 100.0, 2)
+        score = round(prob * 100.0, 4)
         category = (
             RiskCategory.LOW
             if prob < 0.25
@@ -85,7 +215,7 @@ class ProductionModelInferenceAdapter:
             model_name=entry.model_name or "lender_risk_model",
             model_version=entry.model_version or "unversioned",
             top_factors=[],
-            explanation=f"Genuine institutional model inference ({score:.2f}% distress probability).",
+            explanation=f"Advisory only — genuine institutional model inference ({score:.2f}%).",
             is_genuine=True,
         )
 

@@ -212,6 +212,8 @@ def assess_risk(
 
     try:
         result = adapter.predict_borrower(loan_id=loan_id, features=features)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ModelUnavailableError as exc:
         # Missing-model-safe: persist WAITING_FOR_MODEL, never fabricate scores
         pending = RiskAssessmentORM(
@@ -265,6 +267,61 @@ def assess_risk(
         payload={"risk_category": result.risk_category.value, "is_genuine": result.is_genuine},
     )
     return result.model_dump()
+
+
+@router.post("/loans/{loan_id}/lender-risk-assessment")
+def assess_lender_advisory_risk(
+    loan_id: str,
+    features: dict[str, Any],
+    user: UserContext = Depends(require_roles(Role.LENDER, Role.AUDITOR, Role.ADMIN)),
+    db: Session = Depends(get_db),
+    adapter: RiskInferenceAdapter = Depends(get_inference_adapter),
+) -> dict[str, Any]:
+    """Run advisory lender institutional risk assessment; never overrides authorization."""
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, row, user)
+
+    try:
+        result = adapter.predict_lender(institution_id=row.issuing_institution_id, features=features)
+    except ModelUnavailableError as exc:
+        pending = RiskAssessmentORM(
+            loan_id=loan_id,
+            subject_type="LENDER",
+            status="WAITING_FOR_MODEL",
+            explanation=str(exc),
+            is_genuine=False,
+        )
+        db.add(pending)
+        db.commit()
+        return {
+            "loan_id": loan_id,
+            "institution_id": row.issuing_institution_id,
+            "status": "WAITING_FOR_MODEL",
+            "advisory_only": True,
+            "is_genuine": False,
+            "message": str(exc),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    db.add(
+        RiskAssessmentORM(
+            loan_id=loan_id,
+            subject_type="LENDER",
+            status="COMPLETED",
+            risk_category=result.risk_category.value,
+            risk_score=result.risk_score,
+            model_name=result.model_name,
+            model_version=result.model_version,
+            top_factors=[f.model_dump() for f in result.top_factors],
+            explanation=result.explanation,
+            is_genuine=result.is_genuine,
+        )
+    )
+    db.commit()
+    return {**result.model_dump(), "advisory_only": True}
 
 
 @router.post("/loans/{loan_id}/documents/upload", response_model=DocumentReference)
@@ -911,3 +968,104 @@ def verify_loan_audit(
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     return verify_audit_chain(db, loan_id)
+
+
+@router.get("/loans/{loan_id}/trust-passport")
+def get_trust_passport(
+    loan_id: str,
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Aggregate verifiable Trust Passport evidence for borrower, lender, or auditor."""
+    loan = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, loan, user)
+
+    risks = (
+        db.query(RiskAssessmentORM)
+        .filter(RiskAssessmentORM.loan_id == loan_id)
+        .order_by(RiskAssessmentORM.created_at.desc())
+        .all()
+    )
+    docs = db.query(DocumentRecordORM).filter(DocumentRecordORM.loan_id == loan_id).all()
+    proposals = (
+        db.query(AuthorizationProposalORM)
+        .filter(AuthorizationProposalORM.loan_id == loan_id)
+        .order_by(AuthorizationProposalORM.created_at.desc())
+        .all()
+    )
+    participations = (
+        db.query(BankParticipationORM).filter(BankParticipationORM.loan_id == loan_id).all()
+    )
+    advisories = (
+        db.query(AuditorAdvisoryORM).filter(AuditorAdvisoryORM.loan_id == loan_id).all()
+    )
+    disputes = db.query(DisputeORM).filter(DisputeORM.loan_id == loan_id).all()
+    audit_status = verify_audit_chain(db, loan_id)
+
+    borrower_risk = next((r for r in risks if r.subject_type == "BORROWER"), None)
+    lender_risk = next((r for r in risks if r.subject_type == "LENDER"), None)
+    approved_auth = any(p.status == "APPROVED" for p in proposals)
+    open_disputes = [d for d in disputes if d.status == "OPEN"]
+
+    return {
+        "loan_id": loan.loan_id,
+        "status": loan.status,
+        "internal_state": loan.internal_state,
+        "issuing_institution_id": loan.issuing_institution_id,
+        "requested_amount": str(loan.requested_amount),
+        "escrow_balance": str(loan.escrow_balance),
+        "outstanding_balance": str(loan.outstanding_balance),
+        "trust_checks": {
+            "genuine_borrower_risk_completed": bool(
+                borrower_risk and borrower_risk.status == "COMPLETED" and borrower_risk.is_genuine
+            ),
+            "documents_stored_count": len(docs),
+            "maker_checker_authorized": approved_auth,
+            "open_disputes_count": len(open_disputes),
+            "audit_chain_verified": audit_status["verified"],
+        },
+        "borrower_risk": (
+            {
+                "status": borrower_risk.status,
+                "risk_category": borrower_risk.risk_category,
+                "risk_score": borrower_risk.risk_score,
+                "model_name": borrower_risk.model_name,
+                "model_version": borrower_risk.model_version,
+                "is_genuine": borrower_risk.is_genuine,
+            }
+            if borrower_risk
+            else None
+        ),
+        "lender_advisory_risk": (
+            {
+                "status": lender_risk.status,
+                "risk_category": lender_risk.risk_category,
+                "risk_score": lender_risk.risk_score,
+                "advisory_only": True,
+                "is_genuine": lender_risk.is_genuine,
+            }
+            if lender_risk
+            else None
+        ),
+        "documents": [
+            {
+                "document_id": d.document_id,
+                "document_type": d.document_type,
+                "cid": d.cid,
+                "content_hash": d.content_hash,
+                "analysis_status": (d.analysis_json or {}).get("validation_status"),
+            }
+            for d in docs
+        ],
+        "participations": [
+            {"institution_id": p.institution_id, "share_percent": str(p.share_percent), "status": p.status}
+            for p in participations
+        ],
+        "advisories": [
+            {"advisory_id": a.advisory_id, "recommendation": a.recommendation, "author_role": a.author_role}
+            for a in advisories
+        ],
+        "audit_verification": audit_status,
+    }

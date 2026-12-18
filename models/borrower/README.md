@@ -1,0 +1,1 @@
+Preferred Railway path: load_model("portable_model.json") then predict(data,bundle). Keep native model beside JSON. No sklearn or joblib required for native inference. PKL fallback requires exact training dependencies. Validate in actual Railway Python environment. V1 raw fields required; five new history fields optional (null if unknown). Demo only; not India validated.

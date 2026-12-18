@@ -1,20 +1,17 @@
 # P1 Operational Handoff
 
 - **Current Branch**: `feature/p1-backend-ml-deployment` (branched from `develop`)
-- **Current Implementation Milestone**: Supabase project `trustlend-ai` (`nmeftytqapmavtsxebkk`, `ap-south-1`) provisioned and all 3 SQL migrations + RLS policies applied & verified via Supabase MCP (`0` security lints).
-- **Completed Work**:
-  - Missing-model-safe dual ML registry (`backend/ml/registry.py`, `backend/ml/predictor.py`, `models/manifest.json`)
-  - Full SQLAlchemy ORM (`backend/db/models.py`) + 3 applied Supabase SQL migrations (`001_initial_schema.sql`, `002_rls_policies.sql`, `003_indexes_and_rls_polish.sql`) + seeded institutions (`bank_issuing`, `bank_partner_1`)
-  - Supabase HS256 JWT verification + RBAC/ABAC/institution-scoped access (`backend/auth/dependencies.py`)
-  - Workflow state machine, maker-checker, offers, escrow, repayments, negotiations, disputes, advisories, credit-share authorization (`backend/services/lending.py`, `backend/api/loans.py`)
-  - PostgreSQL-backed SNS/SQS-inspired outbox, pub/sub routing, `SKIP LOCKED` durable queues, retry/DLQ, and standalone worker (`backend/events/bus.py`, `backend/worker.py`)
-  - P2/P3 integration adapters (`backend/integrations/adapters.py`) + `docs/api-contracts/P2_P3_INTEGRATION_GUIDE.md`
-  - Railway (`railway.toml`, `Procfile`) + non-root Docker (`deployment/Dockerfile`, `deployment/docker-compose.yml`)
-  - Local `.env` configured with `SUPABASE_URL` and `SUPABASE_ANON_KEY` (gitignored)
-- **Latest Test Results**: `python -m pytest -v` -> **6 passed, 0 failed** (local SQLite + DI test-only adapters for happy path)
-- **Outstanding Dependencies**:
-  1. `DATABASE_URL` Postgres password in `.env` (for direct SQLAlchemy/worker connection to Supabase)
-  2. Teammate ML `.pkl` artifacts (`borrower_risk_model.pkl`, `lender_risk_model.pkl`)
-  3. Railway token for live deploy
-  4. P2 & P3 live service merges
-- **Exact Next Action**: Replace `[YOUR-DATABASE-PASSWORD]` in `DATABASE_URL` in `.env` and test `GET /ready` against live Postgres. When ML `.pkl` files arrive, follow `models/README.md`.
+- **Current Milestone**: Live Supabase Postgres connected & migrated (`trustlend-ai`, `ap-south-1`), both Borrower V2 & Lender V2 native XGBoost models integrated & verified, Trust Passport endpoint implemented, all 7 pytest tests + live Supabase API/worker smoke test passing.
+- **Completed & Verified**:
+  - **Live Supabase Postgres + RLS**: Project `nmeftytqapmavtsxebkk` `ACTIVE_HEALTHY`; 3 migrations applied (`001`..`003`), 16 tables with RLS, 0 security lints; live `SELECT 1`, `/ready`, loan CRUD, risk persistence, and `FOR UPDATE SKIP LOCKED` worker cycle verified.
+  - **Dual ML V2 Models**: `models/borrower/` and `models/lender/` `portable_model.json` + `native_model.ubj` verified against `sample_output.json`, SHA-256 checksums registered in `models/manifest.json`, missing/tampered safety verified.
+  - **Core Lending, Negotiation, Maker-Checker, Trust Passport**: All endpoints wired and tested (`GET /loans/{id}/trust-passport`, offers, maker!=checker, credit shares <= 100%, disputes, negotiations, withdrawal, audit tamper detection).
+  - **Outbox & Worker**: PostgreSQL transactional outbox, SNS/SQS-inspired pub/sub, `SKIP LOCKED` queues, idempotency, DLQ + replay, and standalone `python -m backend.worker`.
+- **Latest Test Results**:
+  - `python -m pytest -v`: **7 passed, 0 failed** (local SQLite test DB; P2/P3 test-only DI mocks for happy path).
+  - Live Supabase smoke test: `LIVE_SUPABASE_READY=True`, `RISK_SCORE=1.7371`, `WORKER_PROCESSED=3`.
+- **Remaining External Blockers**:
+  1. **Railway Deployment (`BLOCKED BY HUMAN ACCESS`)**: `railway` CLI / `RAILWAY_TOKEN` not available locally; `railway.toml` and `Procfile` are ready.
+  2. **Docker Build (`BLOCKED BY HUMAN ACCESS`)**: `docker` CLI not installed locally; `deployment/Dockerfile` and `docker-compose.yml` are ready.
+  3. **Live P2 & P3 Integrations (`BLOCKED BY P2/P3`)**: Awaiting P2 (`feature/p2-genai-documents`) and P3 (`feature/p3-ui-blockchain-trust`) merges into `develop`.
+- **Exact Next Action**: Run `railway up` (web + worker) with `.env` secrets, then merge `develop` PRs once P2 & P3 branches are ready.
