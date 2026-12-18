@@ -140,7 +140,12 @@ def _smtp_send(to: str, subject: str, text: str, html: str) -> None:
 def _post_json(url: str, headers: dict[str, str], body: dict) -> None:
     req = urllib.request.Request(
         url, data=json.dumps(body).encode(), method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json", **headers},
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "TrustLend-AI/1.0",
+            **headers,
+        },
     )
     try:
         with urllib.request.urlopen(req, timeout=15) as res:
@@ -151,11 +156,12 @@ def _post_json(url: str, headers: dict[str, str], body: dict) -> None:
 
 
 def _api_send(provider: str, to: str, subject: str, text: str, html: str) -> None:
-    key = os.environ["EMAIL_API_KEY"]
-    sender = _sender()
+    key = os.environ["EMAIL_API_KEY"].strip()
+    sender = _sender().strip()
+    formatted_from = f"TrustLend AI <{sender}>" if "<" not in sender else sender
     if provider == "resend":
         _post_json("https://api.resend.com/emails", {"Authorization": f"Bearer {key}"},
-                   {"from": f"TrustLend AI <{sender}>", "to": [to], "subject": subject, "text": text, "html": html})
+                   {"from": formatted_from, "to": [to], "subject": subject, "text": text, "html": html})
     elif provider == "brevo":
         _post_json("https://api.brevo.com/v3/smtp/email", {"api-key": key},
                    {"sender": {"name": "TrustLend AI", "email": sender}, "to": [{"email": to}],

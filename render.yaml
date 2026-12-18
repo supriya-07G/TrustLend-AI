@@ -1,0 +1,54 @@
+# Render Blueprint for TrustLend AI
+# Single-container Docker service: React UI + FastAPI + local Hardhat chain + Helia IPFS.
+# Note: Free/ephemeral containers reset local SQLite, Hardhat state and IPFS blocks on restart
+# unless DATABASE_URL points to managed PostgreSQL (e.g. Supabase).
+
+services:
+  - type: web
+    name: trustlend-ai
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    branch: main
+    plan: free
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: APP_ENV
+        value: demo
+      - key: ALLOW_DEMO_AUTH
+        value: "true"
+      - key: ALLOW_DEMO_TOKENS
+        value: "true"
+      - key: CHAIN_ENABLED
+        value: "true"
+      - key: IPFS_ENABLED
+        value: "true"
+      - key: CHAIN_RPC_URL
+        value: http://127.0.0.1:8545
+      - key: DATABASE_URL
+        value: sqlite:////app/trustlend_demo.db
+      - key: BORROWER_MODEL_PATH
+        value: models/borrower/portable_model.json
+      - key: LENDER_MODEL_PATH
+        value: models/lender/portable_model.json
+      - key: MODEL_MANIFEST_PATH
+        value: models/manifest.json
+      # Optional external credentials / 2FA mail delivery (fill in Render Dashboard)
+      - key: EMAIL_PROVIDER
+        sync: false
+      - key: EMAIL_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: OTP_DELIVERY_OVERRIDE
+        sync: false
+      - key: GROK_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_JWT_SECRET
+        sync: false
+      - key: SUPABASE_JWKS_JSON
+        sync: false
