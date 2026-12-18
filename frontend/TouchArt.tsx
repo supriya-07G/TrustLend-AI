@@ -51,15 +51,7 @@ export default function TouchArt({
       const t = active ? Math.max(0, now - start) : 0;
       const fade = active ? Math.max(0, 1 - (now - hit) / 850) : 0;
       ctx.clearRect(0, 0, 1056, 704);
-      function glow(x: number, y: number, r: number, color: string) {
-        const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-        g.addColorStop(0, color);
-        g.addColorStop(1, "transparent");
-        ctx.fillStyle = g;
-        ctx.fillRect(x - r, y - r, r * 2, r * 2);
-      }
       if (lender) {
-        glow(520, 175, 228, "#30e29052");
         const wave = ((t * 0.36) % 1400) - 140;
         for (const [x, y, r, g, b] of hands) {
           const dy = y - 250 - py,
@@ -85,12 +77,12 @@ export default function TouchArt({
           b = icons[(index + 1) % icons.length];
         const u = Math.max(0, ((t % 1550) - 1100) / 450),
           mix = u * u * (3 - 2 * u);
-        ctx.shadowBlur = 15;
+        ctx.shadowBlur = 6;
         ctx.shadowColor = "#80ff73";
         for (let i = 0; i < Math.max(a.length, b.length); i++) {
           const [x, y] = a[i % a.length],
             [X, Y] = b[i % b.length];
-          ctx.fillStyle = x + y < 695 ? "#c5ff52" : "#64ffbc";
+          ctx.fillStyle = "#adff72";
           ctx.beginPath();
           ctx.roundRect(
             x + (X - x) * mix - 8,
@@ -107,12 +99,11 @@ export default function TouchArt({
         ctx.shadowBlur = 0;
       }
       if (fade > 0) {
-        ctx.globalCompositeOperation = "lighter";
         ctx.globalAlpha = fade;
-        glow(px, py, 140, lender ? "#bcff8099" : "#65ffef99");
+
         for (let i = 0; i < 44; i++) {
           const radius = (1 - fade) * 160 * (0.35 + (i % 8) / 10);
-          ctx.fillStyle = i % 2 ? "#fff" : "#adff74";
+          ctx.fillStyle = lender ? "#adff72" : "#52e5cc";
           ctx.fillRect(
             px + Math.cos(i * 2.4) * radius,
             py + Math.sin(i * 2.4) * radius,
@@ -151,7 +142,7 @@ export default function TouchArt({
         inset: 0,
         width: "100%",
         height: lender ? "auto" : "100%",
-        background: lender ? "#020503" : "transparent",
+        background: lender ? "#000000" : "transparent",
       }}
     />
   );

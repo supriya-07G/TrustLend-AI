@@ -1,7 +1,9 @@
 import { useState, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
-  Layers,
+  House,
+  PanelLeft,
+  Landmark,
   ArrowUpRight,
   ShieldCheck,
   ArrowRight,
@@ -18,6 +20,7 @@ import {
 import FinanceScene from "./FinanceScene";
 import "./style.css";
 import "./finance.css";
+import "./night.css";
 
 const money = (v: number) => "₹" + Number(v).toLocaleString("en-IN");
 const roles = ["borrower", "lender", "admin", "auditor"];
@@ -151,7 +154,24 @@ function App() {
     D("");
     go("Loan");
   };
-  const tabs = ["Home", "Applications", "Activity"];
+  const [expanded, expand] = useState(false);
+  const tabs = role ? ["Home", "Applications", "Activity"] : roles;
+  const icons = role
+    ? [House, FileCheck2, Activity]
+    : [Wallet, Landmark, Activity, ShieldCheck];
+  const closeOnMobile = () => {
+    if (matchMedia("(max-width: 860px)").matches) expand(false);
+  };
+  useEffect(() => {
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        expand(false);
+        document.getElementById("menu-toggle")?.focus();
+      }
+    };
+    if (expanded) document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [expanded]);
   const list = (
     <section>
       <h2>
@@ -200,24 +220,29 @@ function App() {
     </section>
   );
   return (
-    <>
+    <div className={expanded ? "shell expanded" : "shell"}>
       <header>
+        <button
+          id="menu-toggle"
+          aria-controls="sidebar"
+          aria-expanded={expanded}
+          aria-label={expanded ? "Collapse sidebar" : "Expand sidebar"}
+          onClick={() => expand(!expanded)}
+        >
+          <PanelLeft />
+        </button>
         <strong>
-          <Layers />
+          <img width="36" height="36" src="/trustlend.svg" alt="" />
           TrustLend <em>AI</em>
         </strong>
-        {role && (
-          <nav>
-            {tabs.map((t) => (
-              <button
-                key={t}
-                className={page === t ? "active" : ""}
-                onClick={() => go(t)}
-              >
-                {t}
-              </button>
-            ))}
-          </nav>
+        {simulated && (
+          <div
+            className="simulation"
+            role="note"
+            title="Sample loans reset on reload. No real transactions or blockchain checks."
+          >
+            Demo mode
+          </div>
         )}
         <div className="right">
           {role && (
@@ -264,13 +289,41 @@ function App() {
           )}
         </div>
       </header>
-      <main>
-        {simulated && (
-          <div className="simulation" role="note">
-            <b>Demo mode</b> Sample loans reset on reload. No real transactions
-            or blockchain checks.
-          </div>
-        )}
+      {expanded && (
+        <button
+          className="shade"
+          aria-label="Dismiss navigation"
+          onClick={() => expand(false)}
+          tabIndex={-1}
+        />
+      )}
+      <nav id="sidebar" aria-label={role ? "Workspace" : "Demo roles"}>
+        {tabs.map((t, i) => {
+          const Icon = icons[i];
+          const active =
+            role &&
+            (page === t ||
+              (t === "Applications" && ["Loan", "Apply"].includes(page)));
+          return (
+            <button
+              key={t}
+              title={t}
+              aria-label={t}
+              aria-current={active ? "page" : undefined}
+              disabled={busy}
+              onClick={() => {
+                closeOnMobile();
+                if (role) go(t);
+                else login(t);
+              }}
+            >
+              <Icon />
+              <span>{t}</span>
+            </button>
+          );
+        })}
+      </nav>
+      <main onFocus={closeOnMobile}>
         {(busy || error || notice) && (
           <aside role="status" className={error ? "error" : ""}>
             {busy ? "Working…" : error || notice}
@@ -340,9 +393,7 @@ function App() {
                   <h2>Choose a demo workspace</h2>
                   <div className="tiles">
                     {roles.map((r, i) => {
-                      const Icon = [Wallet, FileCheck2, Activity, ShieldCheck][
-                        i
-                      ];
+                      const Icon = [Wallet, Landmark, Activity, ShieldCheck][i];
                       return (
                         <button key={r} onClick={() => login(r)}>
                           <Icon />
@@ -695,11 +746,12 @@ function App() {
           )}
         </fieldset>
         <footer>
-          TrustLend AI · Local simulation · Synthetic information only · No real
-          credit decisions or transfers
+          {simulated
+            ? "Sample loans reset on reload. No real transfers or blockchain checks."
+            : "Local test network · No real credit decisions or transfers"}
         </footer>
       </main>
-    </>
+    </div>
   );
 }
 createRoot(document.getElementById("root")).render(<App />);
