@@ -124,6 +124,7 @@ def test_missing_model_persists_waiting_and_blocks_disbursement():
 
 def test_jwt_verification_and_rbac_abac(monkeypatch):
     monkeypatch.setattr(core_config.settings, "supabase_jwt_secret", "super-secret-test-key")
+    monkeypatch.setattr(core_config.settings, "supabase_jwt_issuer", "")
     client = TestClient(app)
 
     # Missing token -> 401
@@ -133,11 +134,37 @@ def test_jwt_verification_and_rbac_abac(monkeypatch):
     expired = _make_hs256_jwt("super-secret-test-key", "u1", "borrower", exp_offset=-60)
     assert client.get("/users/me", headers={"Authorization": f"Bearer {expired}"}).status_code == 401
 
-    # Valid JWT -> 200
+    # Valid HS256 JWT -> 200
     valid = _make_hs256_jwt("super-secret-test-key", "u1", "borrower")
     me = client.get("/users/me", headers={"Authorization": f"Bearer {valid}"})
     assert me.status_code == 200
     assert me.json()["user_id"] == "u1"
+
+    # Valid ES256 JWKS JWT -> 200
+    import jwt as pyjwt
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from jwt.algorithms import ECAlgorithm
+
+    priv_key = ec.generate_private_key(ec.SECP256R1())
+    jwk_str = ECAlgorithm.to_jwk(priv_key.public_key())
+    jwk_dict = json.loads(jwk_str)
+    jwk_dict.update({"kid": "test-es256-kid", "alg": "ES256"})
+    monkeypatch.setattr(core_config.settings, "supabase_jwks_json", json.dumps({"keys": [jwk_dict]}))
+    es_token = pyjwt.encode(
+        {
+            "sub": "u_es256",
+            "aud": "authenticated",
+            "exp": int(time.time()) + 3600,
+            "app_metadata": {"trustlend_role": "lender", "institution_id": "bank_issuing"},
+        },
+        priv_key,
+        algorithm="ES256",
+        headers={"kid": "test-es256-kid"},
+    )
+    es_me = client.get("/users/me", headers={"Authorization": f"Bearer {es_token}"})
+    assert es_me.status_code == 200
+    assert es_me.json()["user_id"] == "u_es256"
+    assert es_me.json()["role"] == "lender"
 
     # Cross-borrower & cross-institution isolation
     loan = client.post(

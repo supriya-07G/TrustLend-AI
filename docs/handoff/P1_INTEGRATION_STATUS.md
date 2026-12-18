@@ -3,7 +3,7 @@
 | Component | Status | Notes |
 |---|---|---|
 | Supabase PostgreSQL | Real Integration Connected | Project `trustlend-ai` (`nmeftytqapmavtsxebkk`, `ap-south-1`) `ACTIVE_HEALTHY`; awaiting `DATABASE_URL` password in `.env` for FastAPI/worker |
-| Supabase Auth (JWT) | Adapter Implemented | HS256 JWT verification tested in pytest; `SUPABASE_URL` & `SUPABASE_ANON_KEY` in `.env`; awaiting `SUPABASE_JWT_SECRET` |
+| Supabase Auth (JWT) | Mock Tested | ES256 JWKS + HS256 JWT verification tested in pytest; `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_JWKS_JSON`, and `SUPABASE_JWT_SECRET` configured in `.env` |
 | Database Migrations & RLS | Real Integration Tested | 3 migrations (`initial_schema`, `rls_policies`, `indexes_and_rls_polish`) applied; 16 tables with RLS enabled; 0 security lints |
 | Borrower ML Model | Adapter Implemented | Missing-model-safe loader tested (`NOT_AVAILABLE` / `WAITING_FOR_MODEL`); awaiting `.pkl` |
 | Lender ML Model | Adapter Implemented | Missing-model-safe loader tested (`NOT_AVAILABLE`); awaiting `.pkl` |

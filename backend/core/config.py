@@ -41,7 +41,9 @@ class Settings:
     supabase_url: str = os.getenv("SUPABASE_URL", "")
     supabase_anon_key: str = os.getenv("SUPABASE_ANON_KEY", "")
     supabase_jwt_secret: str = os.getenv("SUPABASE_JWT_SECRET", "")
+    supabase_jwks_json: str = os.getenv("SUPABASE_JWKS_JSON", "")
     supabase_jwt_audience: str = os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated")
+    supabase_jwt_issuer: str = os.getenv("SUPABASE_JWT_ISSUER", "")
     allow_demo_auth: bool = os.getenv("ALLOW_DEMO_AUTH", "true").lower() == "true"
 
     # Dual ML Model Artifacts (missing-model-safe)

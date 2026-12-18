@@ -13,8 +13,8 @@
   - Local `.env` configured with `SUPABASE_URL` and `SUPABASE_ANON_KEY` (gitignored)
 - **Latest Test Results**: `python -m pytest -v` -> **6 passed, 0 failed** (local SQLite + DI test-only adapters for happy path)
 - **Outstanding Dependencies**:
-  1. `DATABASE_URL` Postgres password + `SUPABASE_JWT_SECRET` in `.env` (for direct SQLAlchemy/worker connection to Supabase)
+  1. `DATABASE_URL` Postgres password in `.env` (for direct SQLAlchemy/worker connection to Supabase)
   2. Teammate ML `.pkl` artifacts (`borrower_risk_model.pkl`, `lender_risk_model.pkl`)
   3. Railway token for live deploy
   4. P2 & P3 live service merges
-- **Exact Next Action**: Paste `DATABASE_URL` and `SUPABASE_JWT_SECRET` from Supabase Dashboard into `.env` and test `GET /ready` against live Postgres. When ML `.pkl` files arrive, follow `models/README.md`.
+- **Exact Next Action**: Replace `[YOUR-DATABASE-PASSWORD]` in `DATABASE_URL` in `.env` and test `GET /ready` against live Postgres. When ML `.pkl` files arrive, follow `models/README.md`.

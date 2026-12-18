@@ -1,11 +1,9 @@
-"""Authentication (Supabase JWT + test-only demo tokens) and RBAC/ABAC middleware."""
+"""Authentication (Supabase ES256 JWKS / HS256 JWT + test-only demo tokens) and RBAC/ABAC."""
 
-import base64
-import hashlib
-import hmac
 import json
-import time
-from typing import Optional
+from typing import Any, Optional
+import jwt
+from jwt.algorithms import ECAlgorithm
 from fastapi import Depends, Header, HTTPException, status
 
 from backend.core.config import settings
@@ -44,47 +42,71 @@ DEMO_USERS: dict[str, UserContext] = {
 }
 
 
-def _b64url_decode(data: str) -> bytes:
-    padding = "=" * (-len(data) % 4)
-    return base64.urlsafe_b64decode(data + padding)
+def _resolve_es256_key(kid: Optional[str]) -> Any:
+    if not settings.supabase_jwks_json:
+        return None
+    try:
+        jwks = json.loads(settings.supabase_jwks_json)
+        for key_dict in jwks.get("keys", []):
+            if kid and key_dict.get("kid") != kid:
+                continue
+            if key_dict.get("kty") == "EC":
+                return ECAlgorithm.from_jwk(json.dumps(key_dict))
+    except Exception:
+        return None
+    return None
 
 
 def verify_supabase_jwt(token: str) -> UserContext:
-    """Verify HS256 Supabase JWT signature, expiry, audience, and issuer."""
-    if not settings.supabase_jwt_secret:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="JWT verification not configured (SUPABASE_JWT_SECRET missing)",
-        )
-    parts = token.split(".")
-    if len(parts) != 3:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed JWT")
-
-    header_b64, payload_b64, sig_b64 = parts
-    signing_input = f"{header_b64}.{payload_b64}".encode("utf-8")
-    expected_sig = hmac.new(
-        settings.supabase_jwt_secret.encode("utf-8"), signing_input, hashlib.sha256
-    ).digest()
-
+    """Verify Supabase JWT (ES256 via JWKS or HS256 via secret) with exp/aud/iss checks."""
     try:
-        actual_sig = _b64url_decode(sig_b64)
-        payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
-    except Exception as exc:
+        header = jwt.get_unverified_header(token)
+    except jwt.PyJWTError as exc:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid JWT encoding"
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed JWT header"
         ) from exc
 
-    if not hmac.compare_digest(expected_sig, actual_sig):
+    alg = header.get("alg", "")
+    kid = header.get("kid")
+    decode_kwargs: dict[str, Any] = {
+        "options": {"require": ["exp", "sub"]},
+    }
+    if settings.supabase_jwt_audience:
+        decode_kwargs["audience"] = settings.supabase_jwt_audience
+    if settings.supabase_jwt_issuer:
+        decode_kwargs["issuer"] = settings.supabase_jwt_issuer
+
+    try:
+        if alg == "ES256":
+            pub_key = _resolve_es256_key(kid)
+            if not pub_key:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="ES256 JWKS key not configured",
+                )
+            payload = jwt.decode(token, pub_key, algorithms=["ES256"], **decode_kwargs)
+        elif alg == "HS256":
+            if not settings.supabase_jwt_secret:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="HS256 JWT verification not configured",
+                )
+            payload = jwt.decode(
+                token, settings.supabase_jwt_secret, algorithms=["HS256"], **decode_kwargs
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail=f"Unsupported JWT algorithm: {alg}",
+            )
+    except HTTPException:
+        raise
+    except jwt.ExpiredSignatureError as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="JWT expired") from exc
+    except jwt.PyJWTError as exc:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid JWT signature"
-        )
-
-    now = int(time.time())
-    if payload.get("exp", 0) < now:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="JWT expired")
-
-    if settings.supabase_jwt_audience and payload.get("aud") != settings.supabase_jwt_audience:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid JWT audience")
+            status_code=status.HTTP_401_UNAUTHORIZED, detail=f"Invalid JWT: {exc}"
+        ) from exc
 
     app_meta = payload.get("app_metadata", {})
     role_str = app_meta.get("trustlend_role", Role.BORROWER.value)
