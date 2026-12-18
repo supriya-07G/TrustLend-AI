@@ -1,5 +1,0 @@
-web3>=7,<9
-fastapi
-uvicorn
-python-multipart
-cryptography
