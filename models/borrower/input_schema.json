@@ -1,0 +1,26 @@
+{
+  "required_keys": [
+    "AMT_INCOME_TOTAL",
+    "AMT_CREDIT",
+    "AMT_ANNUITY",
+    "AMT_GOODS_PRICE",
+    "DAYS_EMPLOYED",
+    "prior_credit_count",
+    "max_overdue_days",
+    "outstanding_debt",
+    "late_payment_ratio",
+    "paid_installment_count",
+    "bureau_delinquent_month_ratio",
+    "previous_refusal_ratio",
+    "pos_mean_days_past_due",
+    "card_mean_utilization",
+    "active_credit_count",
+    "mean_credit_amount",
+    "mean_overdue_amount",
+    "mean_payment_delay",
+    "mean_payment_shortfall"
+  ],
+  "type": "numeric or null; core amounts required",
+  "units": "Home Credit native units, not validated INR",
+  "history_aggregates_required_as_keys": true
+}

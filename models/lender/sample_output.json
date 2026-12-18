@@ -1,0 +1,40 @@
+{
+  "assessment_type": "lender",
+  "risk_score": 4.3061726336972406e-05,
+  "risk_category": "LOW",
+  "model_name": "XGBoost",
+  "model_version": "2.0",
+  "review_threshold": 0.049007409421004816,
+  "review_flag": false,
+  "calibrated": true,
+  "top_factors": [
+    {
+      "feature": "loans_deposits",
+      "contribution": -1.4098733625203873e-05,
+      "direction": "decreases"
+    },
+    {
+      "feature": "nim",
+      "contribution": 6.3136028517056e-06,
+      "direction": "increases"
+    },
+    {
+      "feature": "cash_assets",
+      "contribution": -2.852493663923595e-06,
+      "direction": "decreases"
+    },
+    {
+      "feature": "roa",
+      "contribution": -2.2732003017669026e-06,
+      "direction": "decreases"
+    },
+    {
+      "feature": "log_assets",
+      "contribution": 2.1726157744507223e-06,
+      "direction": "increases"
+    }
+  ],
+  "explanation": "Baseline replacement sensitivity; not causal or SHAP.",
+  "human_review_required": true,
+  "disclaimer": "Hackathon demo only; not validated for Indian lending or official credit score."
+}

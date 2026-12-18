@@ -1,0 +1,7 @@
+{
+  "python": "3.13.18 (main, Oct 26 2026, 15:28:15) [GCC 13.3.0]",
+  "model": "XGBoost",
+  "version": "2.0",
+  "sha256": "acaf6a961cf1b5d9e1ba42b433af425541ce25baadfa73a837b2b243805f0459",
+  "limitations": "Demo only; not India validated. Lender uses quarterly snapshots, assumed 90-day reporting lag and incomplete exit censoring. Borrower uses native Home Credit units."
+}

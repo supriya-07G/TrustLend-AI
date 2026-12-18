@@ -1,20 +1,88 @@
 {
   "borrower": {
-    "model_name": null,
-    "model_version": null,
-    "sha256": null,
+    "model_name": "XGBoost",
+    "model_version": "2.0",
+    "sha256": "e300824a23265be08003b774b9ac094c8d63960fafa144f63824362d40028359",
+    "native_sha256": "a9eea15865ab428bed3c66b9f65430bcf246fbd5eba134dc5d32bd838e7bd9c0",
     "input_schema": {
-      "features": []
+      "required_keys": [
+        "AMT_INCOME_TOTAL",
+        "AMT_CREDIT",
+        "AMT_ANNUITY",
+        "AMT_GOODS_PRICE",
+        "DAYS_EMPLOYED",
+        "prior_credit_count",
+        "max_overdue_days",
+        "outstanding_debt",
+        "late_payment_ratio",
+        "paid_installment_count",
+        "bureau_delinquent_month_ratio",
+        "previous_refusal_ratio",
+        "pos_mean_days_past_due",
+        "card_mean_utilization",
+        "active_credit_count",
+        "mean_credit_amount",
+        "mean_overdue_amount",
+        "mean_payment_delay",
+        "mean_payment_shortfall"
+      ],
+      "units": "Home Credit native units, not validated INR"
     },
-    "metrics": {}
+    "metrics": {
+      "champion": "XGBoost",
+      "test_rows": 61503,
+      "test_positives": 4965,
+      "average_precision": 0.1949666954767015,
+      "roc_auc": 0.7091519781703022,
+      "brier": 0.07021502705173557,
+      "precision": 0.21552403467297085,
+      "recall": 0.33051359516616313,
+      "f1": 0.2609110422132125,
+      "calibrated": true
+    }
   },
   "lender": {
-    "model_name": null,
-    "model_version": null,
-    "sha256": null,
+    "model_name": "XGBoost",
+    "model_version": "2.0",
+    "sha256": "8472ddb014efd9c3c26a7398e98829a2245d21d72bbc0c555bdc97e1c5682cb3",
+    "native_sha256": "757394e00f39cac9221e5e56e337fd156d970e053b634b36dd628002d919b5ef",
     "input_schema": {
-      "features": []
+      "required_keys": [
+        "ASSET",
+        "LIAB",
+        "DEP",
+        "EQTOT",
+        "NETINC",
+        "CHBAL",
+        "LNLSNET",
+        "NAASSET",
+        "COREDEP",
+        "ROA",
+        "ROE",
+        "NIMY",
+        "report_quarter",
+        "asset_growth_yoy",
+        "deposit_growth_yoy"
+      ],
+      "optional_keys": [
+        "equity_ratio_change",
+        "cash_ratio_change",
+        "roa_change",
+        "deposit_growth_qoq"
+      ],
+      "units": "FDIC thousands of USD; quarterly reporting"
     },
-    "metrics": {}
+    "metrics": {
+      "champion": "XGBoost",
+      "test_rows": 81486,
+      "test_positives": 37,
+      "average_precision": 0.03417140175038174,
+      "roc_auc": 0.6936457999086147,
+      "brier": 0.0004565088021700424,
+      "precision": 0.2857142857142857,
+      "recall": 0.05405405405405406,
+      "f1": 0.09090909090909091,
+      "calibrated": true
+    }
   }
 }
