@@ -1,3 +1,4 @@
+import Register from "./pages/auth/Register";
 import { ReactElement, createContext, useContext, useEffect, useState } from "react";
 import {
   LayoutDashboard, FilePlus2, ShieldCheck, Brain, Settings2, LogOut, PanelLeft, Lock, Activity, Timer, ShieldAlert, ArrowLeft, LockKeyholeOpen,
@@ -54,7 +55,7 @@ export default function App() {
       const s = JSON.parse(sessionStorage.getItem(STORE) || "null");
       if (s?.token && s.expiresAt * 1000 > Date.now()) {
         setToken(s.token);
-        return { ...s, persona: PERSONAS.find((p) => p.key === s.persona.key) || s.persona };
+        return s;
       }
     } catch {}
     return null;
@@ -138,6 +139,8 @@ export default function App() {
 
   if (checking) return <p role="status">Checking session…</p>;
   if (!session) {
+    const registration = portalFor(route.match(/^\/register\/(\w+)$/)?.[1]);
+    if (registration) return <Register key={registration.key} portal={registration}/>;
     const login = route.match(/^\/login\/(\w+)$/);
     const portal = portalFor(login?.[1]);
     // Any protected route while signed out: remember it and send the user to the portals.
@@ -154,7 +157,7 @@ export default function App() {
       </>
     );
   }
-  if (route.startsWith("/login")) navigate("/");
+  if (route.startsWith("/login") || route.startsWith("/register")) navigate("/");
 
   const role = session.persona.role;
   const nav = [

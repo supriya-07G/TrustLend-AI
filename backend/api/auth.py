@@ -9,7 +9,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel, Field, field_validator
 
-from backend.auth import accounts, mailer, otp, stepup
+from backend.auth import accounts, mailer, otp, stepup, registration
 from backend.auth.dependencies import get_current_user
 from backend.core.config import settings
 from backend.core.schemas import Role, UserContext
@@ -150,6 +150,58 @@ def list_portals() -> dict[str, Any]:
     }
 
 
+registration_limit = accounts.IpLimiter(limit=15, window=300)
+
+
+class RegisterRequest(LoginRequest):
+    name: str = Field(min_length=2, max_length=80)
+    password: str = Field(min_length=12, max_length=128)
+    model_config = {"extra": "forbid"}
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, name: str) -> str:
+        name = name.strip()
+        if len(name) < 2 or not name.isprintable() or any(c in name for c in "<>"):
+            raise ValueError("Enter your full name")
+        return name
+
+
+@router.post("/register")
+def register(body: RegisterRequest, request: Request):
+    _require_demo_login()
+    ip = _client_ip(request)
+    _guard(body.email, ip)
+    if registration_limit.blocked_for(ip):
+        raise HTTPException(429, "Too many registration requests. Try again later.")
+    registration_limit.fail(ip)
+    if not body.password.strip() or body.password == accounts.DEFAULT_DEMO_PASSWORD:
+        raise HTTPException(422, "Choose a unique password instead of the sample password.")
+    if accounts.lookup(body.email):
+        raise HTTPException(409, "This email is registered. Sign in to continue.")
+    _send_cooldown(body.email, "register")
+    account = registration.prepare(body.email, body.name, body.password, PORTALS[body.portal]["role"])
+    ch, code = otp.challenges.create(body.email, body.portal, purpose="register")
+    ch.registration = account
+    _send_code(account, ch, code)
+    return _challenge_response(account, ch)
+
+
+@router.post("/register/verify")
+def verify_registration(body: VerifyRequest, request: Request):
+    _require_demo_login()
+    ip = _client_ip(request)
+    ch, acc = _get_challenge(body.challenge_id, "register")
+    _guard(acc.email, ip)
+    ok, left = otp.challenges.check(ch, body.code)
+    if not ok:
+        raise _code_failed(acc, ch, left, ip)
+    mailer.demo_inbox.drop(ch.challenge_id)
+    if not registration.save(acc):
+        raise HTTPException(409, "This email is registered. Sign in to continue.")
+    return {"status": "active" if acc.role == Role.BORROWER else "pending"}
+
+
 @router.post("/login")
 def login(body: LoginRequest, request: Request) -> dict[str, Any]:
     _require_demo_login()
@@ -172,6 +224,8 @@ def login(body: LoginRequest, request: Request) -> dict[str, Any]:
             detail=f"Invalid email or password. {left} attempt{'s' if left != 1 else ''} left before a temporary lock.",
         )
 
+    if not acc.active:
+        raise HTTPException(403, "Your account is awaiting role approval.")
     portal_role = PORTALS[body.portal]["role"]
     if acc.role != portal_role:
         # Correct password, wrong door: say which portal this account belongs to.
@@ -223,7 +277,7 @@ def _challenge_response(acc: accounts.Account, ch: otp.Challenge) -> dict[str, A
 
 def _get_challenge(cid: str, purpose: Optional[str] = None) -> tuple[otp.Challenge, accounts.Account]:
     ch = otp.challenges.get(cid)
-    acc = accounts.ACCOUNTS.get(ch.email) if ch else None
+    acc = (ch.registration or accounts.lookup(ch.email)) if ch else None
     if not ch or not acc or (purpose and ch.purpose != purpose):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
@@ -348,7 +402,7 @@ def logout(
 
 def _portal_session(user: UserContext, authorization: Optional[str]) -> tuple[dict[str, Any], accounts.Account]:
     claims = stepup.session_claims(authorization)
-    acc = accounts.ACCOUNTS.get((claims or {}).get("email", ""))
+    acc = accounts.lookup((claims or {}).get("email", ""))
     if not claims or not acc or acc.user_id != user.user_id:
         raise HTTPException(status_code=400, detail="Step-up verification needs a portal sign-in session.")
     return claims, acc

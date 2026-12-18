@@ -139,7 +139,7 @@ export const getPortals = () => api<PortalsResponse>("/auth/portals", { asToken:
 
 export interface OtpChallenge {
   mfa_required: true;
-  purpose?: "login" | "step_up";
+  purpose?: "login" | "step_up" | "register";
   method: "email_otp";
   challenge_id: string;
   sent_to: string;

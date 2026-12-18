@@ -46,3 +46,17 @@ The Codespaces preview starts a local SQLite API on port 8018 with legacy demo t
 - Each blocked action shows the server's HTTP status and reason. To see the invalid paths, try: release before approval (409), the maker approving their own proposal (403), overpaying (422), credit shares above 100% (422), or a decimal amount (blocked client-side).
 - The **Mismatched document** button generates a PDF whose figures differ from the application, so GenAI flags `MISMATCH` with the quoted evidence. Without a `GROK_API_KEY`, extraction is deterministic and capped at 50% confidence, so a matching document reads `REVIEW_REQUIRED`.
 - Upload a document **before** running the risk score, because `Lending.sol` needs a document reference before a loan can be assessed.
+
+## Portal registration
+
+Choose Register on a portal, enter a name, an email address and a unique test password (12–128 characters), then verify the code. The local demo inbox simulates verification and does not prove ownership of a real email address. Keep the preview private and use synthetic information only. Registration uses the local portal service, not Supabase Auth.
+
+Borrower accounts activate after verification. A trusted operator must independently check an applicant's identity and authority before approving a staff account. From the repository root, using the same Python environment and DATABASE_URL as the API, run the following with the registered email and the requested role (lender, auditor or admin).
+
+    python -m backend.auth.approve officer@example.test lender
+
+For Codespaces, use the preview database explicitly.
+
+    DATABASE_URL=sqlite:///./codespaces.db .venv/bin/python -m backend.auth.approve officer@example.test lender
+
+The lender role grants issuing-bank maker permissions only. The command cannot change the requested role. Public demo accounts cannot approve registrations. Apply migration 005 before using PostgreSQL. SQLite creates the table at startup.

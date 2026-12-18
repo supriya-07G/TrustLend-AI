@@ -20,20 +20,23 @@ export default function Portals({ health, returning }: { health: any; returning?
       </header>
 
       <section className="personas">
-        <h2><Lock size={18} /> Sign in to your portal</h2>
+        <h2><Lock size={18} /> Choose your portal</h2>
         {returning && <p className="role-note">Sign in and you'll go straight back to the page you were on.</p>}
-        <p className="muted">Choose the portal assigned to your account. Sign in with your password and verification code.</p>
+        <p className="muted">Sign in or register for the role you need. Staff accounts require approval.</p>
         <div className="portal-grid">
           {PORTAL_DEFS.map((p, i) => (
-            <a key={p.key} href={"#/login/" + p.key} className={"portal-card r-" + p.role} style={{ animationDelay: i * 90 + "ms" }}>
+            <div key={p.key} className={"portal-card r-" + p.role} style={{ animationDelay: i * 90 + "ms" }}>
               <span className={"portal-icon r-" + p.role}>{p.icon(24)}</span>
               <div className="portal-body">
                 <b>{p.name}</b>
                 <small>{p.tagline}</small>
                 <ul>{p.can.slice(0, 3).map((c) => <li key={c}>{c}</li>)}</ul>
               </div>
-              <span className="portal-go">Sign in <ArrowRight size={16} /></span>
-            </a>
+              <div className="portal-go">
+                <a href={"#/login/"+p.key} aria-label={"Sign in as "+p.role}>Sign in <ArrowRight size={16}/></a>
+                <a href={"#/register/"+p.key} aria-label={"Register as "+p.role}>Register</a>
+              </div>
+            </div>
           ))}
         </div>
       </section>

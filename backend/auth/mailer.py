@@ -187,7 +187,10 @@ def send(key: str, to: str, subject: str, text: str, html: str) -> SentMail:
 
 def otp_email(name: str, code: str, portal_label: str, minutes: int, purpose: str = "login",
               window_minutes: int = 10) -> tuple[str, str, str]:
-    if purpose == "step_up":
+    if purpose == "register":
+        subject = f"{code} is your TrustLend AI registration code"
+        lead = f"Use this code to register for the {html_escape(portal_label)}."
+    elif purpose == "step_up":
         subject = f"{code} confirms your TrustLend AI money action"
         lead = (f"Use this code to confirm a money action (escrow funding, disbursement, repayment or "
                 f"authorisation). It unlocks money actions for {window_minutes} minutes in this session.")
@@ -207,7 +210,7 @@ def otp_email(name: str, code: str, portal_label: str, minutes: int, purpose: st
     )
     spaced = " ".join(code)
     name = html_escape(name)
-    lead = lead if purpose == "step_up" else f"Use this code to finish signing in to the <b>{html_escape(portal_label)}</b>."
+    lead = lead if purpose in ("register", "step_up") else f"Use this code to finish signing in to the <b>{html_escape(portal_label)}</b>."
     html = f"""<!doctype html><html><body style="margin:0;background:#05070f;font-family:Segoe UI,Arial,sans-serif;color:#e8eeff">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 12px"><tr><td align="center">
 <table width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#0e1428;border:1px solid #26305a;border-radius:16px;padding:32px">

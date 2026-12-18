@@ -195,3 +195,7 @@ body {
     order: -1;
   }
 }
+.portal-card .portal-go {width:100%; justify-content:space-between}
+.portal-go a {display:inline-flex;align-items:center;gap:6px;color:inherit;padding:8px 0;text-decoration:none}
+.portal-go a:hover {text-decoration:underline}
+.portal-go a:last-child {color:var(--text)}
