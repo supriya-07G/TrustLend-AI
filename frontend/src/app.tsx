@@ -1,7 +1,7 @@
 import Register from "./pages/auth/Register";
 import { ReactElement, createContext, useContext, useEffect, useState } from "react";
 import {
-  LayoutDashboard, FilePlus2, ShieldCheck, Brain, Settings2, LogOut, PanelLeft, Lock, Activity, Timer, ShieldAlert, ArrowLeft, LockKeyholeOpen,
+  LayoutDashboard, FilePlus2, ShieldCheck, Brain, Settings2, LogOut, Link2, PanelLeft, Lock, Activity, Timer, ShieldAlert, ArrowLeft, LockKeyholeOpen, Gauge,
 } from "lucide-react";
 import { PERSONAS, Persona, LoginResult, api, setToken, setUnauthorizedHandler, logoutSession } from "./api";
 import { ChainBackdrop } from "./fx";
@@ -9,6 +9,7 @@ import { useToast } from "./ui";
 import Portals from "./pages/auth/Portals";
 import PortalLogin from "./pages/auth/PortalLogin";
 import StepUpModal from "./pages/auth/StepUpModal";
+import TransferApprovalModal from "./pages/auth/TransferApprovalModal";
 import { portalFor, portalForRole } from "./pages/auth/portalDefs";
 import Dashboard from "./pages/Dashboard";
 import Apply from "./pages/Apply";
@@ -16,6 +17,7 @@ import LoanDetail from "./pages/LoanDetail";
 import Admin from "./pages/Admin";
 import ModelLab from "./pages/ModelLab";
 import Security from "./pages/Security";
+import Limits from "./pages/Limits";
 
 export interface Session {
   persona: Persona;
@@ -55,7 +57,10 @@ export default function App() {
       const s = JSON.parse(sessionStorage.getItem(STORE) || "null");
       if (s?.token && s.expiresAt * 1000 > Date.now()) {
         setToken(s.token);
-        return s;
+        // Re-attach the preset's non-serialisable parts, but keep this user's own name and title.
+        const preset = PERSONAS.find((p) => p.key === s.persona.key);
+        const { name, title, role, auth, token } = s.persona;
+        return { ...s, persona: preset ? { ...preset, name, title, role, auth, token } : s.persona };
       }
     } catch {}
     return null;
@@ -89,7 +94,7 @@ export default function App() {
     return () => clearInterval(id);
   }, []);
 
-  function onSignedIn(r: LoginResult) {
+  function onSignedIn(r: LoginResult, newAccount = false) {
     const base = PERSONAS.find((p) => p.key === r.user.persona_key) || PERSONAS.find((p) => p.role === r.user.role)!;
     const s: Session = {
       persona: { ...base, name: r.user.name, title: r.user.title, role: r.user.role, auth: "signed", token: undefined },
@@ -103,7 +108,7 @@ export default function App() {
     try { sessionStorage.setItem(STORE, JSON.stringify(s)); } catch {}
     setSession(s);
     let back = "/";
-    try { back = sessionStorage.getItem("trustlend.return") || "/"; sessionStorage.removeItem("trustlend.return"); } catch {}
+    try { back = (!newAccount && sessionStorage.getItem("trustlend.return")) || "/"; sessionStorage.removeItem("trustlend.return"); } catch {}
     navigate(back);
   }
 
@@ -141,7 +146,7 @@ export default function App() {
   if (!session) {
     const registration = portalFor(route.match(/^\/register\/(\w+)$/)?.[1]);
     if (registration) return <Register key={registration.key} portal={registration}/>;
-    const login = route.match(/^\/login\/(\w+)$/);
+    const login = route.match(/^\/login\/(\w+)(?:\?register)?$/);
     const portal = portalFor(login?.[1]);
     // Any protected route while signed out: remember it and send the user to the portals.
     if (!portal && route !== "/" && !route.startsWith("/login")) {
@@ -163,6 +168,7 @@ export default function App() {
   const nav = [
     { to: "/", label: "Dashboard", icon: <LayoutDashboard size={18} />, show: true },
     { to: "/apply", label: "New application", icon: <FilePlus2 size={18} />, show: role === "borrower" },
+    { to: "/limits", label: "Borrower limits", icon: <Gauge size={18} />, show: role !== "borrower" },
     { to: "/models", label: "AI model lab", icon: <Brain size={18} />, show: role !== "borrower" },
     { to: "/admin", label: "Administration", icon: <Settings2 size={18} />, show: role === "admin" || role === "auditor" },
     { to: "/security", label: "Access control tests", icon: <Lock size={18} />, show: true },
@@ -172,6 +178,7 @@ export default function App() {
   const ROUTES: Record<string, { roles: string[]; el: () => ReactElement; label: string }> = {
     "/apply": { roles: ["borrower"], el: () => <Apply />, label: "New application" },
     "/admin": { roles: ["admin", "auditor"], el: () => <Admin />, label: "Administration" },
+    "/limits": { roles: ["lender", "auditor", "admin"], el: () => <Limits />, label: "Borrower limits" },
     "/models": { roles: ["lender", "auditor", "admin"], el: () => <ModelLab />, label: "AI model lab" },
     "/security": { roles: ["borrower", "lender", "auditor", "admin"], el: () => <Security />, label: "Access control tests" },
   };
@@ -189,6 +196,7 @@ export default function App() {
     <SessionCtx.Provider value={{ session, logout: () => logout() }}>
       <ChainBackdrop intensity={0.55} />
       <StepUpModal onGranted={(sec) => setStepUpUntil(Date.now() + sec * 1000)} />
+      <TransferApprovalModal />
       <div className={compact ? "shell compact" : "shell"}>
         <aside className="sidebar">
           <button className="rail-toggle" aria-label={compact ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!compact} aria-controls="workspace-nav" onClick={()=>setCompact(!compact)}><PanelLeft size={20}/></button>

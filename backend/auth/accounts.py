@@ -47,8 +47,15 @@ class Account:
 
 
 _SPECS = [
-    ("ananya.rao@borrower.demo", "Ananya Rao", "Borrower · small business owner", "borrower_001", Role.BORROWER, "borrower", None, []),
-    ("vikram.shah@borrower.demo", "Vikram Shah", "Second borrower", "borrower_002", Role.BORROWER, "borrower2", None, []),
+    # Fictional Indian businesses (synthetic demo data, no real KYC).
+    ("ananya.rao@borrower.demo", "Ananya Rao", "Rao Precision Auto Components · Pune", "borrower_001", Role.BORROWER, "borrower", None, []),
+    ("vikram.shah@borrower.demo", "Vikram Shah", "Shah Textiles & Exports · Surat", "borrower_002", Role.BORROWER, "borrower2", None, []),
+    ("farhan.qureshi@borrower.demo", "Farhan Qureshi", "Qureshi Cold Chain Logistics · Nagpur", "borrower_003", Role.BORROWER, "borrower3", None, []),
+    ("lakshmi.iyer@borrower.demo", "Lakshmi Iyer", "Annapurna Millet Foods LLP · Coimbatore", "borrower_004", Role.BORROWER, "borrower4", None, []),
+    ("harpreet.gill@borrower.demo", "Harpreet Gill", "Gill Agro Implements · Ludhiana", "borrower_005", Role.BORROWER, "borrower5", None, []),
+    ("neha.kulkarni@borrower.demo", "Dr. Neha Kulkarni", "CareFirst Diagnostics · Indore", "borrower_006", Role.BORROWER, "borrower6", None, []),
+    ("arjun.menon@borrower.demo", "Arjun Menon", "Malabar Spice Exports · Kochi", "borrower_007", Role.BORROWER, "borrower7", None, []),
+    ("sneha.das@borrower.demo", "Sneha Das", "Brightpath Software Services · Kolkata", "borrower_008", Role.BORROWER, "borrower8", None, []),
     ("priya.menon@bankissuing.demo", "Priya Menon", "Credit officer (maker)", "lender_maker_001", Role.LENDER, "maker",
      "bank_issuing", [InstitutionRole.ISSUING_OFFICER.value, InstitutionRole.MAKER.value]),
     ("rahul.iyer@bankissuing.demo", "Rahul Iyer", "Authoriser (checker)", "lender_checker_001", Role.LENDER, "checker",
@@ -181,3 +188,37 @@ def authenticate(email: str, password: str) -> Optional[Account]:
         _DUMMY.check_password(password)
         return None
     return account if account.check_password(password) else None
+
+
+# ---------------------------------------------------------------- self-registration (borrowers only)
+_COMMON = {"password", "password1", "password123", "qwerty123", "letmein123", "welcome123", "trustlend",
+           "trustlend123", "admin12345", "india12345", "iloveyou12"}
+PENDING_TTL = 15 * 60
+
+
+def password_problems(password: str, email: str, name: str) -> list[str]:
+    """Server-side strength rules (mirrored in the sign-up form)."""
+    out = []
+    if len(password) < 12:
+        out.append("at least 12 characters")
+    if not any(c.islower() for c in password) or not any(c.isupper() for c in password):
+        out.append("upper and lower case letters")
+    if not any(c.isdigit() for c in password):
+        out.append("a number")
+    if not any(not c.isalnum() for c in password):
+        out.append("a symbol")
+    low = password.lower()
+    local = email.split("@")[0].lower()
+    if (low in _COMMON or (len(local) >= 4 and local in low)
+            or any(len(p) >= 5 and p.lower() in low for p in name.split())):
+        out.append("not your name, email or a common password")
+    return out
+
+
+def find_by_user_id(user_id: str) -> Optional[Account]:
+    """Built-in demo account or a registered portal account."""
+    acc = next((a for a in ACCOUNTS.values() if a.user_id == user_id), None)
+    if acc:
+        return acc
+    from backend.auth.registration import by_user_id
+    return by_user_id(user_id)

@@ -105,6 +105,7 @@ class LoanApplicationCreate(BaseModel):
     repayment_history: RepaymentHistoryInput = Field(default_factory=RepaymentHistoryInput)
     purpose: str = Field(default="working_capital", max_length=200)
     issuing_institution_id: str = Field(default="bank_issuing", max_length=64)
+    product_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class LoanApplicationResponse(BaseModel):

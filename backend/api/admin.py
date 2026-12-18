@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 import uuid
-from typing import Any
+from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -13,6 +13,8 @@ from backend.db.database import get_db
 from backend.db.models import InstitutionORM, JobQueueORM, LoanProductORM
 from backend.events.bus import replay_dead_letter_job
 from backend.ml.registry import model_registry
+from backend.auth.stepup import require_step_up
+from backend.services import platform_settings as ps
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -23,6 +25,13 @@ class LoanProductCreate(BaseModel):
     max_amount: Decimal = Field(gt=Decimal("0"), default=Decimal("500000.00"))
     max_tenure_months: int = Field(gt=0, le=360, default=60)
     interest_rate_bps: int = Field(ge=0, le=10000, default=850)
+    base_rate_bps: Optional[int] = Field(default=None, ge=0, le=10000)
+
+
+class LoanProductUpdate(BaseModel):
+    interest_rate_bps: Optional[int] = Field(default=None, ge=0, le=10000)
+    base_rate_bps: Optional[int] = Field(default=None, ge=0, le=10000)
+    active: Optional[bool] = None
 
 
 @router.get("/loan-products")
@@ -39,6 +48,7 @@ def list_loan_products(
             "max_amount": str(p.max_amount),
             "max_tenure_months": p.max_tenure_months,
             "interest_rate_bps": p.interest_rate_bps,
+            "base_rate_bps": p.base_rate_bps,
             "active": p.active,
         }
         for p in rows
@@ -51,6 +61,10 @@ def create_loan_product(
     user: UserContext = Depends(require_roles(Role.ADMIN)),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    if payload.max_amount < payload.min_amount:
+        raise HTTPException(status_code=422, detail="max_amount must be at least min_amount")
+    if payload.base_rate_bps is not None and payload.base_rate_bps > payload.interest_rate_bps:
+        raise HTTPException(status_code=422, detail="Base rate cannot be above the product's list rate")
     pid = f"prod_{uuid.uuid4().hex[:8]}"
     row = LoanProductORM(
         product_id=pid,
@@ -59,10 +73,33 @@ def create_loan_product(
         max_amount=payload.max_amount,
         max_tenure_months=payload.max_tenure_months,
         interest_rate_bps=payload.interest_rate_bps,
+        base_rate_bps=payload.base_rate_bps,
     )
     db.add(row)
     db.commit()
     return {"product_id": pid, "name": row.name, "active": row.active}
+
+
+@router.patch("/loan-products/{product_id}")
+def update_loan_product(
+    product_id: str,
+    payload: LoanProductUpdate,
+    user: UserContext = Depends(require_roles(Role.ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    row = db.query(LoanProductORM).filter(LoanProductORM.product_id == product_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Unknown loan product")
+    rate = payload.interest_rate_bps if payload.interest_rate_bps is not None else row.interest_rate_bps
+    base = payload.base_rate_bps if payload.base_rate_bps is not None else row.base_rate_bps
+    if base is not None and base > rate:
+        raise HTTPException(status_code=422, detail="Base rate cannot be above the product's list rate")
+    row.interest_rate_bps, row.base_rate_bps = rate, base
+    if payload.active is not None:
+        row.active = payload.active
+    db.commit()
+    return {"product_id": row.product_id, "interest_rate_bps": row.interest_rate_bps,
+            "base_rate_bps": row.base_rate_bps, "active": row.active}
 
 
 @router.get("/users")
@@ -160,3 +197,28 @@ def replay_failed_job(
     if not job:
         raise HTTPException(status_code=404, detail="Dead-letter job not found")
     return {"replayed": True, "job_id": job.job_id, "status": job.status}
+
+
+class OtpTtlUpdate(BaseModel):
+    seconds: int = Field(ge=ps.OTP_TTL_MIN, le=ps.OTP_TTL_MAX)
+    reason: str = Field(min_length=5, max_length=300)
+
+
+@router.get("/settings/otp")
+def get_otp_settings(
+    user: UserContext = Depends(require_roles(Role.ADMIN, Role.AUDITOR)),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    return ps.otp_settings(db)
+
+
+@router.put("/settings/otp")
+def update_otp_settings(
+    payload: OtpTtlUpdate,
+    user: UserContext = Depends(require_roles(Role.ADMIN)),
+    _step_up: UserContext = Depends(require_step_up),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    if payload.seconds % ps.OTP_TTL_STEP:
+        raise HTTPException(status_code=422, detail=f"Use steps of {ps.OTP_TTL_STEP} seconds")
+    return ps.set_otp_ttl(db, payload.seconds, user.user_id, payload.reason.strip())

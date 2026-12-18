@@ -125,7 +125,7 @@ export default function OtpStep({ challenge: first, verify, onRestart, title = "
         <div className="demo-inbox">
           <div className="demo-inbox-head">
             <Inbox size={15} /> <b>Demo inbox</b>
-            <small>No email provider is set up, so the email is shown here. With Resend, Brevo, SendGrid or SMTP configured it goes to a real inbox.</small>
+            <small>Shown here because this is a demo or test address, or no email provider is set up. Real addresses get a real email once Resend, Brevo, SendGrid or SMTP is configured.</small>
           </div>
           {!mail ? (
             <div className="mail-row pending"><Loader2 size={14} className="spin" /> Delivering…</div>
