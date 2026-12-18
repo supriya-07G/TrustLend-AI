@@ -1,0 +1,10 @@
+{
+  "name": "TrustLend frontend",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "forwardPorts": [5173],
+  "portsAttributes": {
+    "5173": { "label": "TrustLend frontend", "onAutoForward": "openBrowser" }
+  },
+  "postCreateCommand": "npm ci --prefix frontend --no-audit",
+  "postStartCommand": "bash .devcontainer/preview.sh"
+}
