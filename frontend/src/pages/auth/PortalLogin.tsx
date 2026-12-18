@@ -115,7 +115,7 @@ export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef;
               onRestart={(msg) => { setChallenge(null); setStep(-1); if (msg) { setError({ text: msg }); setShake((n) => n + 1); } }} />
           ) : (<>
           <h2><KeyRound size={18} /> Sign in</h2>
-          <p className="muted">Use your {portal.role} account.</p>
+          <p className="muted">New here? <a href={"#/register/" + portal.key}>Register as {portal.role}</a></p>
           <form onSubmit={submit} noValidate>
             <label className={"field" + (touched && !emailOk ? " has-error" : "")}>
               Email

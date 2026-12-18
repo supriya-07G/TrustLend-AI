@@ -1,0 +1,201 @@
+:root {
+  --bg: #000;
+  --bg2: #080b0a;
+  --panel: #101312;
+  --panel-solid: #121514;
+  --line: #252c2a;
+  --line2: #39453f;
+  --text: #f3f6f5;
+  --muted: #a7b8b1;
+  --cyan: #52e5cc;
+  --ok: #adff72;
+  --grad: linear-gradient(#adff72, #adff72);
+  --glow-c: none;
+  --glow-v: none;
+}
+html,
+body {
+  background: black;
+}
+.chain-backdrop {
+  opacity: 0.23;
+}
+.main {
+  animation: none;
+}
+.sidebar {
+  background: #070908;
+  overflow: auto;
+}
+.sidebar nav a.active {
+  background: #14261e;
+  color: var(--ok);
+}
+.sidebar .brand {
+  margin-top: 4px;
+}
+.rail-toggle,
+.artwork button {
+  background: #121a17;
+  color: var(--cyan);
+  border: 1px solid var(--line);
+  padding: 9px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.rail-toggle {
+  position: absolute;
+  top: 24px;
+  right: 14px;
+}
+.shell {
+  transition: grid-template-columns 0.23s;
+  grid-template-columns: 260px minmax(0, 1fr);
+}
+.compact {
+  grid-template-columns: 76px minmax(0, 1fr);
+}
+.compact .sidebar {
+  padding-top: 85px;
+  align-items: center;
+}
+.compact .rail-toggle {
+  right: 17px;
+}
+.compact .brand span,
+.compact nav span,
+.compact .side-foot > :not(button),
+.compact .side-foot button span {
+  display: none;
+}
+.compact .side-foot button {
+  padding: 10px;
+}
+.login {
+  padding-top: 28px;
+  gap: 22px;
+}
+.login-hero {
+  gap: 12px;
+}
+.cover {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  background: #080b0a;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  overflow: hidden;
+}
+.pitch {
+  padding: 7%;
+}
+.pitch h1 {
+  font-size: clamp(38px, 4.5vw, 62px);
+  margin: 16px 0;
+}
+.pitch p {
+  color: var(--muted);
+}
+.artwork {
+  position: relative;
+  overflow: hidden;
+  background: url("./finance.webp") top right/200% 200%;
+  aspect-ratio: 1.5;
+  width: 100%;
+}
+.artwork button {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+}
+.page .artwork {
+  aspect-ratio: auto;
+  height: clamp(145px, 19vw, 245px);
+  background-size: 200% auto;
+  border-radius: 16px;
+  background-position: 0 20%;
+}
+.page .artwork.admin {
+  background-position: 100% 82%;
+}
+.page .artwork.borrower {
+  background-position: 0 80%;
+}
+.page .artwork.lender {
+  background: black;
+}
+.lender.artwork canvas {
+  max-width: 780px;
+  left: 50% !important;
+  top: 50% !important;
+  transform: translate(-50%, -25%);
+}
+.portal-card,
+.auth-card,
+.auth-side {
+  background: var(--panel);
+}
+.portal-card .portal-icon {
+  background: var(--c);
+  color: black;
+  box-shadow: none;
+}
+.btn:not(.ghost, .danger, .soft, .outline) {
+  color: #08110b;
+  background: var(--ok);
+}
+@media (max-width: 820px) {
+  .cover,
+  .shell,
+  .shell.compact {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .login {
+    padding: 12px;
+  }
+  .pitch {
+    padding: 20px;
+  }
+  .cover .artwork {
+    max-height: 230px;
+  }
+  .sidebar,
+  .compact .sidebar {
+    height: auto;
+    position: relative;
+    padding: 14px 16px;
+    align-items: stretch;
+  }
+  .rail-toggle,
+  .compact .rail-toggle {
+    top: 15px;
+    right: 16px;
+  }
+  .compact .brand {
+    margin: 0;
+  }
+  .compact .brand span {
+    display: inline;
+  }
+  .compact nav,
+  .compact .side-foot {
+    display: none;
+  }
+  .auth-page {
+    padding: 16px;
+  }
+  .auth-layout {
+    display: flex;
+    flex-direction: column;
+  }
+  .auth-card {
+    order: -1;
+  }
+}
+.portal-card .portal-go {width:100%; justify-content:space-between}
+.portal-go a {display:inline-flex;align-items:center;gap:6px;color:inherit;padding:8px 0;text-decoration:none}
+.portal-go a:hover {text-decoration:underline}
+.portal-go a:last-child {color:var(--text)}

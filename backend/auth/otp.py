@@ -43,6 +43,7 @@ class Challenge:
     attempts: int = 0
     purpose: str = "login"
     session_id: str = ""
+    registration: object | None = None
 
 
 class ChallengeStore:
