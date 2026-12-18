@@ -14,6 +14,13 @@ const LABELS: Record<string, string> = {
   audit_chain_verified: "Audit chain verified",
 };
 
+function fmtProb(r: any): string {
+  const p = r?.risk_score_pct !== undefined && r?.risk_score_pct !== null
+    ? Number(r.risk_score_pct)
+    : (Number(r?.risk_score) <= 1 ? Number(r.risk_score) * 100 : Number(r.risk_score));
+  return (p > 0 && p < 0.1 ? p.toFixed(4) : p.toFixed(2)) + "%";
+}
+
 export default function Passport() {
   const { loan, events } = useLoan();
   const [p, setP] = useState<any>(null);
@@ -65,13 +72,25 @@ export default function Passport() {
         <Btn variant="ghost" onClick={download}><Download size={15} /> Download passport JSON</Btn>
       </div>
       <div className="grid-2">
-        <Card title="AI evidence" icon={<Brain size={18} />}>
+        <Card title="AI assessment evidence" icon={<Brain size={18} />}>
           {p.borrower_risk ? (
-            <p>Borrower: <span className={"pill " + p.borrower_risk.risk_category?.toLowerCase()}>{p.borrower_risk.risk_category}</span> {Number(p.borrower_risk.risk_score).toFixed(2)} · {p.borrower_risk.model_name} v{p.borrower_risk.model_version} · genuine: {String(p.borrower_risk.is_genuine)}</p>
+            <div className="stack">
+              <p><b>Borrower ({p.borrower_risk.model_name} · {p.borrower_risk.model_version}):</b> <span className={"pill " + p.borrower_risk.risk_category?.toLowerCase()}>{p.borrower_risk.risk_category}</span> {fmtProb(p.borrower_risk)} · {p.borrower_risk.training_dataset} ({p.borrower_risk.training_data_type})</p>
+              <small className="muted">Target: {p.borrower_risk.prediction_target} · Human review: {String(p.borrower_risk.human_review_required)} · Genuine: {String(p.borrower_risk.is_genuine)}</small>
+              {p.borrower_risk.integrity_reference && <Hash value={p.borrower_risk.integrity_reference} label="artifact sha256" n={10} />}
+            </div>
           ) : <p className="muted">No borrower assessment.</p>}
           {p.lender_advisory_risk ? (
-            <p>Institution (advisory): <span className={"pill " + p.lender_advisory_risk.risk_category?.toLowerCase()}>{p.lender_advisory_risk.risk_category}</span> {Number(p.lender_advisory_risk.risk_score).toFixed(4)}</p>
-          ) : <p className="muted">No institution advisory score.</p>}
+            <div className="stack" style={{ marginTop: 10 }}>
+              <p><b>Institution Advisory ({p.lender_advisory_risk.model_name} · {p.lender_advisory_risk.model_version}):</b> <span className={"pill " + p.lender_advisory_risk.risk_category?.toLowerCase()}>{p.lender_advisory_risk.risk_category}</span> {fmtProb(p.lender_advisory_risk)} · {p.lender_advisory_risk.training_dataset}</p>
+              {p.lender_advisory_risk.integrity_reference && <Hash value={p.lender_advisory_risk.integrity_reference} label="artifact sha256" n={10} />}
+            </div>
+          ) : <p className="muted" style={{ marginTop: 10 }}>No institution advisory score.</p>}
+          {p.model_limitations?.length > 0 && (
+            <ul className="muted small" style={{ marginTop: 10, paddingLeft: 18 }}>
+              {p.model_limitations.map((lim: string, idx: number) => <li key={idx}>{lim}</li>)}
+            </ul>
+          )}
         </Card>
         <Card title="Document evidence" icon={<FileText size={18} />}>
           {p.documents.length === 0 && <p className="muted">No documents.</p>}

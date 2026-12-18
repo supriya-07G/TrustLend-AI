@@ -1,0 +1,24 @@
+{
+  "features": [
+    "equity_assets",
+    "liabilities_assets",
+    "deposits_assets",
+    "income_assets",
+    "cash_assets",
+    "loans_deposits",
+    "noncurrent_assets",
+    "core_deposits",
+    "roa",
+    "roe",
+    "nim",
+    "asset_growth_yoy",
+    "deposit_growth_yoy",
+    "equity_ratio_change",
+    "cash_ratio_change",
+    "roa_change",
+    "deposit_growth_qoq",
+    "crar_pct",
+    "gnpa_pct"
+  ],
+  "missing": "null; median imputation"
+}

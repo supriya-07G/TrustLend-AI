@@ -39,6 +39,7 @@ RUN rm -rf backend/storage/blocks && chown -R appuser:appuser /app && chmod +x d
 USER appuser
 
 ENV APP_ENV=demo ALLOW_DEMO_AUTH=true CHAIN_ENABLED=true IPFS_ENABLED=true \
+    BORROWER_MODEL_VERSION=V3 LENDER_MODEL_VERSION=V3 \
     CHAIN_RPC_URL=http://127.0.0.1:8545 DATABASE_URL=sqlite:////app/trustlend_demo.db PORT=8000
 EXPOSE 8000
 CMD ["./deployment/start.sh"]

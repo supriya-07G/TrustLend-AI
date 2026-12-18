@@ -1,0 +1,25 @@
+{
+  "features": [
+    "credit_income",
+    "annuity_income",
+    "credit_goods",
+    "existing_debt_to_income",
+    "total_foir",
+    "essential_expense_to_income",
+    "savings_to_monthly_obligation",
+    "net_disposable_margin_ratio",
+    "historical_income_variability",
+    "requested_tenure_years",
+    "prior_credit_count",
+    "active_credit_count",
+    "max_overdue_days",
+    "late_payment_ratio",
+    "paid_installment_count",
+    "bureau_delinquent_month_ratio",
+    "previous_refusal_ratio",
+    "pos_mean_days_past_due",
+    "card_mean_utilization",
+    "mean_payment_delay"
+  ],
+  "missing": "null; median imputation"
+}

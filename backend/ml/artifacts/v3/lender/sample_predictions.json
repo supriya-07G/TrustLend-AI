@@ -1,0 +1,167 @@
+[
+  {
+    "input": {
+      "equity_assets": 0.260976,
+      "liabilities_assets": 0.739024,
+      "deposits_assets": 0.719601,
+      "income_assets": 0.033646,
+      "cash_assets": 0.0929,
+      "loans_deposits": 0.945868,
+      "noncurrent_assets": 0.01921,
+      "core_deposits": 0.631927,
+      "roa": 3.3646,
+      "roe": 12.8922,
+      "nim": 4.9132,
+      "asset_growth_yoy": 0.109339,
+      "deposit_growth_yoy": 0.114248,
+      "equity_ratio_change": -0.001516,
+      "cash_ratio_change": 0.00243,
+      "roa_change": -0.2126,
+      "deposit_growth_qoq": 0.031049,
+      "crar_pct": 32.0,
+      "gnpa_pct": 2.822
+    },
+    "output": {
+      "assessment_type": "lender",
+      "model_name": "Logistic Regression",
+      "model_version": "V3",
+      "risk_score": 0.000910189366869807,
+      "risk_category": "LOW",
+      "review_flag": false,
+      "human_review_required": true,
+      "top_factors": [
+        {
+          "feature": "deposits_assets",
+          "delta_probability": -0.000494159723918369
+        },
+        {
+          "feature": "cash_assets",
+          "delta_probability": -0.0004868980369555144
+        },
+        {
+          "feature": "loans_deposits",
+          "delta_probability": -0.00045950586094371923
+        },
+        {
+          "feature": "core_deposits",
+          "delta_probability": -0.00040490842069888387
+        },
+        {
+          "feature": "crar_pct",
+          "delta_probability": 0.00022298513388381883
+        }
+      ],
+      "disclaimer": "Synthetic simulation only; not validated for real Indian lending."
+    }
+  },
+  {
+    "input": {
+      "equity_assets": 0.112026,
+      "liabilities_assets": 0.887974,
+      "deposits_assets": 0.850138,
+      "income_assets": 0.014926,
+      "cash_assets": 0.076626,
+      "loans_deposits": 0.816972,
+      "noncurrent_assets": 0.02074,
+      "core_deposits": 0.817689,
+      "roa": 1.2338,
+      "roe": 11.0136,
+      "nim": 3.2208,
+      "asset_growth_yoy": 0.109198,
+      "deposit_growth_yoy": 0.08528,
+      "equity_ratio_change": 0.002155,
+      "cash_ratio_change": -0.026526,
+      "roa_change": -0.5187,
+      "deposit_growth_qoq": -0.023446,
+      "crar_pct": 18.146,
+      "gnpa_pct": 2.986
+    },
+    "output": {
+      "assessment_type": "lender",
+      "model_name": "Logistic Regression",
+      "model_version": "V3",
+      "risk_score": 0.002812396542936779,
+      "risk_category": "LOW",
+      "review_flag": false,
+      "human_review_required": true,
+      "top_factors": [
+        {
+          "feature": "roe",
+          "delta_probability": -0.0005138657702290243
+        },
+        {
+          "feature": "cash_ratio_change",
+          "delta_probability": -0.0005127532682688766
+        },
+        {
+          "feature": "deposit_growth_qoq",
+          "delta_probability": 0.00043963525292405005
+        },
+        {
+          "feature": "crar_pct",
+          "delta_probability": -0.0004317289255911889
+        },
+        {
+          "feature": "deposits_assets",
+          "delta_probability": 0.0002664451310068934
+        }
+      ],
+      "disclaimer": "Synthetic simulation only; not validated for real Indian lending."
+    }
+  },
+  {
+    "input": {
+      "equity_assets": 0.148528,
+      "liabilities_assets": 0.851472,
+      "deposits_assets": 0.829958,
+      "income_assets": 0.014234,
+      "cash_assets": 0.046987,
+      "loans_deposits": 0.685699,
+      "noncurrent_assets": 0.015028,
+      "core_deposits": 0.859818,
+      "roa": 1.6046,
+      "roe": 10.8031,
+      "nim": 2.8611,
+      "asset_growth_yoy": 0.055385,
+      "deposit_growth_yoy": 0.063758,
+      "equity_ratio_change": 0.002953,
+      "cash_ratio_change": -0.008587,
+      "roa_change": 0.3629,
+      "deposit_growth_qoq": 0.006557,
+      "crar_pct": 23.852,
+      "gnpa_pct": 2.641
+    },
+    "output": {
+      "assessment_type": "lender",
+      "model_name": "Logistic Regression",
+      "model_version": "V3",
+      "risk_score": 0.012734626685911972,
+      "risk_category": "HIGH",
+      "review_flag": true,
+      "human_review_required": true,
+      "top_factors": [
+        {
+          "feature": "cash_assets",
+          "delta_probability": 0.0076616666057391205
+        },
+        {
+          "feature": "loans_deposits",
+          "delta_probability": 0.003732967918028759
+        },
+        {
+          "feature": "roe",
+          "delta_probability": -0.0023904773218674374
+        },
+        {
+          "feature": "core_deposits",
+          "delta_probability": 0.0017359144204923509
+        },
+        {
+          "feature": "income_assets",
+          "delta_probability": 0.0008630876346043537
+        }
+      ],
+      "disclaimer": "Synthetic simulation only; not validated for real Indian lending."
+    }
+  }
+]

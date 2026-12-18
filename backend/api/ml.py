@@ -1,4 +1,4 @@
-"""ML readiness, registry, metrics, and dual-sided inference endpoints."""
+"""ML readiness, registry, metrics, evaluation charts, and dual-sided V3/V2 inference endpoints."""
 
 from pathlib import Path
 from typing import Any
@@ -49,7 +49,16 @@ def borrower_metrics(
             "metrics": None,
             "message": "Borrower model artifact not yet available; no fabricated metrics.",
         }
-    return {"status": entry.status.value, "model_version": entry.model_version, "metrics": entry.metrics}
+    return {
+        "status": entry.status.value,
+        "model_name": entry.model_name,
+        "model_version": entry.model_version,
+        "dataset": entry.dataset_name,
+        "dataset_type": entry.dataset_type,
+        "feature_count": entry.feature_count,
+        "checksum_sha256": entry.checksum_sha256,
+        "metrics": entry.metrics,
+    }
 
 
 @router.get("/lender/metrics")
@@ -63,21 +72,59 @@ def lender_metrics(
             "metrics": None,
             "message": "Lender model artifact not yet available; no fabricated metrics.",
         }
-    return {"status": entry.status.value, "model_version": entry.model_version, "metrics": entry.metrics}
+    return {
+        "status": entry.status.value,
+        "model_name": entry.model_name,
+        "model_version": entry.model_version,
+        "dataset": entry.dataset_name,
+        "dataset_type": entry.dataset_type,
+        "feature_count": entry.feature_count,
+        "checksum_sha256": entry.checksum_sha256,
+        "metrics": entry.metrics,
+    }
 
 
-_ARTIFACT_IMAGES = {"roc.png", "confusion.png", "precision_recall.png", "shap_summary.png"}
-_MODELS_DIR = Path(__file__).resolve().parents[2] / "models"
+_ARTIFACT_IMAGES: dict[str, list[str]] = {
+    "roc.png": ["ROC.png", "roc.png"],
+    "precision_recall.png": ["Precision\u2013recall.png", "Precision-recall.png", "precision_recall.png"],
+    "calibration.png": ["Calibration.png", "calibration.png"],
+    "confusion.png": ["confusion.png"],
+    "shap_summary.png": ["shap_summary.png"],
+}
+_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _resolve_image_path(model: str, name: str, version: str | None = None) -> Path | None:
+    if model not in ("borrower", "lender") or name not in _ARTIFACT_IMAGES:
+        return None
+    entry = model_registry.get(model)
+    ver = (version or entry.model_version or "V3").lower()
+    search_dirs = [
+        _ROOT / "backend" / "ml" / "artifacts" / ("v2" if ver in ("v2", "2.0") else "v3") / model,
+        _ROOT / "models" / model,
+    ]
+    for base in search_dirs:
+        for candidate in _ARTIFACT_IMAGES[name]:
+            p = base / candidate
+            if p.exists():
+                return p
+    return None
 
 
 @router.get("/artifacts/{model}/{name}")
 def model_artifact_image(model: str, name: str) -> FileResponse:
-    """Evaluation charts produced at training time (ROC, confusion matrix, PR curve, SHAP)."""
-    if model not in ("borrower", "lender") or name not in _ARTIFACT_IMAGES:
-        raise HTTPException(status_code=404, detail="Unknown model artifact")
-    path = _MODELS_DIR / model / name
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Artifact not generated")
+    """Evaluation charts produced at training time for the active version."""
+    path = _resolve_image_path(model, name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
+    return FileResponse(path, media_type="image/png")
+
+
+@router.get("/artifacts/{version}/{model}/{name}")
+def versioned_model_artifact_image(version: str, model: str, name: str) -> FileResponse:
+    path = _resolve_image_path(model, name, version=version)
+    if path is None:
+        raise HTTPException(status_code=404, detail="Artifact not found")
     return FileResponse(path, media_type="image/png")
 
 

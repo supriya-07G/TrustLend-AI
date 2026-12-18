@@ -15,9 +15,9 @@ from backend.api.loans import router as loans_router
 from backend.api.ml import router as ml_router
 from backend.core.config import settings
 from backend.core.logging import configure_logging, correlation_id_ctx
-from backend.db.database import Base, SessionLocal, engine
+from backend.db.database import Base, SessionLocal, engine, ensure_schema_upgrades
 from backend.document_ai.router import router as document_ai_router
-from backend.ml.registry import model_registry
+from backend.ml.registry import ModelAvailability, model_registry
 
 FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
@@ -26,6 +26,7 @@ FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 async def lifespan(_app: FastAPI):
     configure_logging()
     Base.metadata.create_all(bind=engine)
+    ensure_schema_upgrades()
     model_registry.initialize()
     yield
 
@@ -90,9 +91,13 @@ def readiness_check() -> dict:
     except Exception:
         db_ok = False
 
+    models_summary = model_registry.readiness_summary()
+    all_models_ready = all(v["status"] == ModelAvailability.READY.value for v in models_summary.values())
     return {
+        "ready": bool(db_ok and all_models_ready),
         "database": "READY" if db_ok else "UNAVAILABLE",
-        "models": model_registry.readiness_summary(),
+        "ml_status": "READY" if all_models_ready else "DEGRADED",
+        "models": models_summary,
     }
 
 

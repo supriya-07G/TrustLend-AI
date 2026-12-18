@@ -105,41 +105,59 @@ def test_health_and_real_models_readiness():
         bm = client.get("/ml/borrower/metrics", headers=ADMIN_HEADERS)
         assert bm.status_code == 200
         assert bm.json()["metrics"]["champion"] == "XGBoost"
+        assert bm.json()["model_version"] == "V3"
 
         lm = client.get("/ml/lender/metrics", headers=ADMIN_HEADERS)
         assert lm.status_code == 200
-        assert lm.json()["metrics"]["champion"] == "XGBoost"
+        assert lm.json()["metrics"]["champion"] == "Logistic Regression"
+        assert lm.json()["model_version"] == "V3"
 
 
-def test_real_v2_borrower_and_lender_inference():
-    b_sample = json.loads(Path("models/borrower/sample_input.json").read_text(encoding="utf-8"))
-    l_sample = json.loads(Path("models/lender/sample_input.json").read_text(encoding="utf-8"))
+def test_real_v3_and_v2_rollback_inference(monkeypatch):
+    b_v3 = json.loads(Path("backend/ml/artifacts/v3/borrower/sample_predictions.json").read_text(encoding="utf-8"))[0]
+    l_v3 = json.loads(Path("backend/ml/artifacts/v3/lender/sample_predictions.json").read_text(encoding="utf-8"))[0]
 
     with TestClient(app) as client:
         b_res = client.post(
-            "/ml/borrower/predict?loan_id=loan_sample_1",
-            json=b_sample,
+            "/ml/borrower/predict?loan_id=loan_sample_v3",
+            json=b_v3["input"],
             headers=MAKER_HEADERS,
         )
         assert b_res.status_code == 200
         b_data = b_res.json()
         assert b_data["is_genuine"] is True
         assert b_data["model_name"] == "XGBoost"
-        assert b_data["model_version"] == "2.0"
-        assert b_data["risk_category"] == "MEDIUM"
-        assert len(b_data["top_factors"]) > 0
+        assert b_data["model_version"] == "V3"
+        assert b_data["risk_category"] == "LOW"
+        assert b_data["disclaimer"] == "Synthetic simulation only; not validated for real Indian lending."
+        assert len(b_data["top_factors"]) == 5
 
         l_res = client.post(
             "/ml/lender/predict?institution_id=bank_issuing",
-            json=l_sample,
+            json=l_v3["input"],
             headers=AUDITOR_HEADERS,
         )
         assert l_res.status_code == 200
         l_data = l_res.json()
         assert l_data["is_genuine"] is True
-        assert l_data["model_name"] == "XGBoost"
+        assert l_data["model_name"] == "Logistic Regression"
+        assert l_data["model_version"] == "V3"
         assert l_data["risk_category"] == "LOW"
         assert "Advisory only" in l_data["explanation"]
+
+    # Explicit V2 rollback verification
+    monkeypatch.setattr(core_config.settings, "borrower_model_version", "V2")
+    monkeypatch.setattr(core_config.settings, "lender_model_version", "V2")
+    b_sample = json.loads(Path("models/borrower/sample_input.json").read_text(encoding="utf-8"))
+    l_sample = json.loads(Path("models/lender/sample_input.json").read_text(encoding="utf-8"))
+    rb_reg = DualModelRegistry()
+    rb_reg.initialize()
+    app.dependency_overrides[get_inference_adapter] = lambda: ProductionModelInferenceAdapter(rb_reg)
+    with TestClient(app) as client:
+        b_rb = client.post("/ml/borrower/predict?loan_id=loan_rb", json=b_sample, headers=MAKER_HEADERS)
+        assert b_rb.status_code == 200 and b_rb.json()["model_version"] == "2.0"
+        l_rb = client.post("/ml/lender/predict?institution_id=bank_issuing", json=l_sample, headers=AUDITOR_HEADERS)
+        assert l_rb.status_code == 200 and l_rb.json()["model_version"] == "2.0"
 
 
 def test_missing_model_and_checksum_mismatch_safety(monkeypatch, tmp_path):
@@ -302,12 +320,25 @@ def test_full_happy_path_with_real_ml_p2_and_trust_passport(monkeypatch):
     app.dependency_overrides[get_p3_storage_adapter] = lambda: TestOnlyP3StorageAdapter()
     app.dependency_overrides[get_p3_blockchain_adapter] = lambda: TestOnlyP3BlockchainAdapter()
 
-    l_sample = json.loads(Path("models/lender/sample_input.json").read_text(encoding="utf-8"))
+    l_sample = json.loads(Path("backend/ml/artifacts/v3/lender/sample_predictions.json").read_text(encoding="utf-8"))[0]["input"]
 
     with TestClient(app) as client:
         loan_id = client.post(
             "/loans",
-            json={"requested_amount": 10000, "tenure_months": 12, "monthly_income": 5000},
+            json={
+                "requested_amount": 10000,
+                "tenure_months": 12,
+                "monthly_income": 5000,
+                "repayment_history": {
+                    "on_time_payments": 12,
+                    "late_payments": 0,
+                    "existing_debt": 0,
+                    "credit_history_months": 24,
+                    "essential_monthly_expenditure": 1800,
+                    "existing_monthly_emi": 0,
+                    "emergency_savings": 12000,
+                },
+            },
             headers=BORROWER_HEADERS,
         ).json()["loan_id"]
 
@@ -315,6 +346,7 @@ def test_full_happy_path_with_real_ml_p2_and_trust_passport(monkeypatch):
         assert risk.status_code == 200
         assert risk.json()["is_genuine"] is True
         assert risk.json()["model_name"] == "XGBoost"
+        assert risk.json()["model_version"] == "V3"
 
         l_risk = client.post(
             f"/loans/{loan_id}/lender-risk-assessment",
@@ -324,6 +356,7 @@ def test_full_happy_path_with_real_ml_p2_and_trust_passport(monkeypatch):
         assert l_risk.status_code == 200
         assert l_risk.json()["advisory_only"] is True
         assert l_risk.json()["is_genuine"] is True
+        assert l_risk.json()["model_name"] == "Logistic Regression"
 
         # Real P2 document intelligence extraction on PDF upload & analyze
         up = client.post(
@@ -478,7 +511,20 @@ def test_p3_ed25519_identity_helia_ipfs_p2_and_ui_routes(monkeypatch):
 
         loan_id = client.post(
             "/loans",
-            json={"requested_amount": 8000, "tenure_months": 12, "monthly_income": 4000},
+            json={
+                "requested_amount": 8000,
+                "tenure_months": 12,
+                "monthly_income": 4000,
+                "repayment_history": {
+                    "on_time_payments": 10,
+                    "late_payments": 0,
+                    "existing_debt": 0,
+                    "credit_history_months": 18,
+                    "essential_monthly_expenditure": 1500,
+                    "existing_monthly_emi": 0,
+                    "emergency_savings": 10000,
+                },
+            },
             headers=b_h,
         ).json()["loan_id"]
 
@@ -535,7 +581,20 @@ def test_failed_blockchain_and_insufficient_escrow_safety():
     with TestClient(app) as client:
         loan_id = client.post(
             "/loans",
-            json={"requested_amount": 5000, "tenure_months": 12, "monthly_income": 3000},
+            json={
+                "requested_amount": 5000,
+                "tenure_months": 12,
+                "monthly_income": 3000,
+                "repayment_history": {
+                    "on_time_payments": 8,
+                    "late_payments": 0,
+                    "existing_debt": 0,
+                    "credit_history_months": 12,
+                    "essential_monthly_expenditure": 1200,
+                    "existing_monthly_emi": 0,
+                    "emergency_savings": 8000,
+                },
+            },
             headers=BORROWER_HEADERS,
         ).json()["loan_id"]
 
@@ -553,7 +612,20 @@ def test_failed_blockchain_and_insufficient_escrow_safety():
 
         loan_2 = client.post(
             "/loans",
-            json={"requested_amount": 5000, "tenure_months": 12, "monthly_income": 3000},
+            json={
+                "requested_amount": 5000,
+                "tenure_months": 12,
+                "monthly_income": 3000,
+                "repayment_history": {
+                    "on_time_payments": 8,
+                    "late_payments": 0,
+                    "existing_debt": 0,
+                    "credit_history_months": 12,
+                    "essential_monthly_expenditure": 1200,
+                    "existing_monthly_emi": 0,
+                    "emergency_savings": 8000,
+                },
+            },
             headers=BORROWER_HEADERS,
         ).json()["loan_id"]
         client.post(f"/loans/{loan_2}/risk-assessment", headers=BORROWER_HEADERS)

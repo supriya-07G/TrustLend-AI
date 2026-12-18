@@ -1,0 +1,40 @@
+{
+  "assessment_type": "borrower",
+  "risk_score": 0.08606651710156542,
+  "risk_category": "MEDIUM",
+  "model_name": "XGBoost",
+  "model_version": "2.0",
+  "review_threshold": 0.07218686664854837,
+  "review_flag": true,
+  "calibrated": true,
+  "top_factors": [
+    {
+      "feature": "DAYS_EMPLOYED",
+      "contribution": 0.03764866753344967,
+      "direction": "increases"
+    },
+    {
+      "feature": "credit_income",
+      "contribution": -0.010866894963849807,
+      "direction": "decreases"
+    },
+    {
+      "feature": "annuity_income",
+      "contribution": 0.008309524213010677,
+      "direction": "increases"
+    },
+    {
+      "feature": "credit_goods",
+      "contribution": -0.0059604909541859236,
+      "direction": "decreases"
+    },
+    {
+      "feature": "AMT_CREDIT",
+      "contribution": -0.00409929240541787,
+      "direction": "decreases"
+    }
+  ],
+  "explanation": "Baseline replacement sensitivity; not causal or SHAP.",
+  "human_review_required": true,
+  "disclaimer": "Hackathon demo only; not validated for Indian lending or official credit score."
+}

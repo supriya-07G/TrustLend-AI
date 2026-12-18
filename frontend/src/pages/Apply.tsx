@@ -5,14 +5,101 @@ import { navigate } from "../app";
 import { Card, Field, Btn, useToast } from "../ui";
 
 const PRESETS = [
-  { name: "Steady earner", note: "Clean history, modest ask", v: { purpose: "working_capital", requested_amount: "250000", tenure_months: "24", monthly_income: "65000", on_time_payments: "22", late_payments: "1", existing_debt: "40000", credit_history_months: "36" } },
-  { name: "Student", note: "Thin credit file", v: { purpose: "education", requested_amount: "180000", tenure_months: "36", monthly_income: "22000", on_time_payments: "4", late_payments: "0", existing_debt: "0", credit_history_months: "8" } },
-  { name: "Stretched borrower", note: "High debt, late payments", v: { purpose: "debt_consolidation", requested_amount: "900000", tenure_months: "12", monthly_income: "30000", on_time_payments: "10", late_payments: "9", existing_debt: "450000", credit_history_months: "20" } },
+  {
+    name: "Steady earner (synthetic)",
+    note: "Clean cashflow, strong savings buffer",
+    v: {
+      purpose: "working_capital",
+      requested_amount: "250000",
+      tenure_months: "36",
+      monthly_income: "65000",
+      essential_monthly_expenditure: "19500",
+      existing_monthly_emi: "2500",
+      emergency_savings: "180000",
+      existing_debt: "40000",
+      historical_income_variability: "0.06",
+      prior_credit_count: "3",
+      active_credit_count: "1",
+      on_time_payments: "22",
+      late_payments: "1",
+      max_overdue_days: "1",
+      card_mean_utilization: "0.18",
+      credit_history_months: "36",
+    },
+  },
+  {
+    name: "Thin file (synthetic)",
+    note: "No bureau / card history (stays null)",
+    v: {
+      purpose: "education",
+      requested_amount: "180000",
+      tenure_months: "36",
+      monthly_income: "28000",
+      essential_monthly_expenditure: "11500",
+      existing_monthly_emi: "0",
+      emergency_savings: "45000",
+      existing_debt: "0",
+      historical_income_variability: "0.12",
+      prior_credit_count: "",
+      active_credit_count: "",
+      on_time_payments: "",
+      late_payments: "",
+      max_overdue_days: "",
+      card_mean_utilization: "",
+      credit_history_months: "0",
+    },
+  },
+  {
+    name: "Stretched borrower (synthetic)",
+    note: "High FOIR, low liquidity, overdue history",
+    v: {
+      purpose: "debt_consolidation",
+      requested_amount: "550000",
+      tenure_months: "24",
+      monthly_income: "32000",
+      essential_monthly_expenditure: "15500",
+      existing_monthly_emi: "9500",
+      emergency_savings: "8000",
+      existing_debt: "320000",
+      historical_income_variability: "0.38",
+      prior_credit_count: "6",
+      active_credit_count: "5",
+      on_time_payments: "20",
+      late_payments: "11",
+      max_overdue_days: "38",
+      card_mean_utilization: "0.78",
+      credit_history_months: "24",
+    },
+  },
 ];
+
 const PURPOSES = ["working_capital", "education", "equipment_purchase", "home_improvement", "medical", "debt_consolidation", "agriculture"];
 
 type Form = Record<string, string>;
-const EMPTY: Form = { purpose: "working_capital", requested_amount: "", tenure_months: "", monthly_income: "", on_time_payments: "12", late_payments: "0", existing_debt: "0", credit_history_months: "24", issuing_institution_id: "bank_issuing" };
+const EMPTY: Form = {
+  purpose: "working_capital",
+  issuing_institution_id: "bank_issuing",
+  requested_amount: "",
+  tenure_months: "",
+  monthly_income: "",
+  essential_monthly_expenditure: "",
+  existing_monthly_emi: "",
+  emergency_savings: "",
+  existing_debt: "0",
+  historical_income_variability: "0.12",
+  prior_credit_count: "",
+  active_credit_count: "",
+  on_time_payments: "",
+  late_payments: "",
+  max_overdue_days: "",
+  card_mean_utilization: "",
+  credit_history_months: "0",
+};
+
+function optNum(val: string): number | null {
+  const s = (val || "").trim();
+  return s === "" ? null : Number(s);
+}
 
 export default function Apply() {
   const [f, setF] = useState<Form>(EMPTY);
@@ -29,13 +116,18 @@ export default function Apply() {
   const errors = useMemo(() => {
     const e: Record<string, string> = {};
     const num = (k: string) => Number(f[k]);
-    const isInt = (k: string) => /^\d+$/.test(f[k].trim());
-    if (!(num("requested_amount") > 0)) e.requested_amount = "Enter an amount above ₹0.";
-    else if (!/^\d+$/.test(f.requested_amount.trim())) e.requested_amount = "Use whole rupees (the contract stores whole test rupees).";
+    const isInt = (k: string) => /^\d+$/.test((f[k] || "").trim());
+    if (!(num("requested_amount") > 0)) e.requested_amount = "Enter requested amount above ₹0.";
+    else if (!/^\d+$/.test(f.requested_amount.trim())) e.requested_amount = "Use whole INR rupees for smart-contract compatibility.";
     if (!isInt("tenure_months") || num("tenure_months") < 1 || num("tenure_months") > 360) e.tenure_months = "Whole months between 1 and 360.";
-    if (!(num("monthly_income") > 0)) e.monthly_income = "Enter monthly income above ₹0.";
-    for (const k of ["on_time_payments", "late_payments", "credit_history_months"]) if (!isInt(k)) e[k] = "Whole number, 0 or more.";
-    if (!(num("existing_debt") >= 0) || f.existing_debt.trim() === "") e.existing_debt = "0 or more.";
+    if (!(num("monthly_income") > 0)) e.monthly_income = "Enter monthly household income above ₹0.";
+    for (const k of ["essential_monthly_expenditure", "existing_monthly_emi", "emergency_savings", "existing_debt"]) {
+      if ((f[k] || "").trim() === "" || isNaN(num(k)) || num(k) < 0) e[k] = "Enter 0 or a positive INR amount.";
+    }
+    const prior = optNum(f.prior_credit_count), active = optNum(f.active_credit_count);
+    if (prior !== null && active !== null && active > prior) e.active_credit_count = "Active credits cannot exceed prior credits.";
+    const util = optNum(f.card_mean_utilization);
+    if (util !== null && (isNaN(util) || util < 0 || util > 5)) e.card_mean_utilization = "Decimal utilization (e.g. 0.25 for 25%).";
     if (product) {
       if (num("requested_amount") < Number(product.min_amount) || num("requested_amount") > Number(product.max_amount))
         e.requested_amount = `${product.name} allows ${inr(product.min_amount)} – ${inr(product.max_amount)}.`;
@@ -44,15 +136,28 @@ export default function Apply() {
     return e;
   }, [f, product]);
 
-  const amt = Number(f.requested_amount) || 0, n = Number(f.tenure_months) || 0, inc = Number(f.monthly_income) || 0;
-  const rate = product ? product.interest_rate_bps / 10000 / 12 : 0.11 / 12;
-  const emi = amt && n ? (amt * rate * (1 + rate) ** n) / ((1 + rate) ** n - 1) : 0;
-  const dti = inc ? ((emi + (Number(f.existing_debt) || 0) / Math.max(n, 1)) / inc) * 100 : 0;
-  const onTime = Number(f.on_time_payments) || 0, late = Number(f.late_payments) || 0;
+  const amt = Number(f.requested_amount) || 0;
+  const n = Number(f.tenure_months) || 0;
+  const inc = Number(f.monthly_income) || 0;
+  const annualInc = inc * 12;
+  const essExp = Number(f.essential_monthly_expenditure) || 0;
+  const exEmi = Number(f.existing_monthly_emi) || 0;
+  const sav = Number(f.emergency_savings) || 0;
+  const rateAnnual = product ? product.interest_rate_bps / 10000 : 0.13;
+  const rMonth = rateAnnual / 12;
+  const emi = amt && n ? (amt * rMonth * (1 + rMonth) ** n) / ((1 + rMonth) ** n - 1) : 0;
+  const totalFoir = inc > 0 ? (exEmi + emi) / inc : 0;
+  const monthlyObl = essExp + exEmi + emi;
+  const netDisp = inc > 0 ? (inc - monthlyObl) / inc : 0;
+  const savCover = monthlyObl > 0 ? sav / monthlyObl : 0;
 
   async function submit() {
     setTouched(true);
     if (Object.keys(errors).length) throw new Error("Fix the highlighted fields first.");
+    const onT = optNum(f.on_time_payments), lateP = optNum(f.late_payments);
+    const totalPaid = onT !== null && lateP !== null ? onT + lateP : null;
+    const lateRatio = totalPaid && totalPaid > 0 && lateP !== null ? Number((lateP / totalPaid).toFixed(6)) : null;
+
     const loan = await api("/loans", {
       body: {
         requested_amount: f.requested_amount,
@@ -61,10 +166,22 @@ export default function Apply() {
         purpose: f.purpose,
         issuing_institution_id: f.issuing_institution_id,
         repayment_history: {
-          on_time_payments: Number(f.on_time_payments),
-          late_payments: Number(f.late_payments),
+          on_time_payments: onT ?? 0,
+          late_payments: lateP ?? 0,
           existing_debt: f.existing_debt,
-          credit_history_months: Number(f.credit_history_months),
+          credit_history_months: Number(f.credit_history_months || 0),
+          annual_income: String(annualInc),
+          essential_monthly_expenditure: f.essential_monthly_expenditure,
+          existing_monthly_emi: f.existing_monthly_emi,
+          emergency_savings: f.emergency_savings,
+          interest_rate_annual: rateAnnual,
+          historical_income_variability: optNum(f.historical_income_variability),
+          prior_credit_count: optNum(f.prior_credit_count),
+          active_credit_count: optNum(f.active_credit_count),
+          max_overdue_days: optNum(f.max_overdue_days),
+          paid_installment_count: totalPaid,
+          late_payment_ratio: lateRatio,
+          card_mean_utilization: optNum(f.card_mean_utilization),
         },
       },
     });
@@ -78,14 +195,14 @@ export default function Apply() {
     <div className="page">
       <div className="page-head">
         <div>
-          <div className="eyebrow">Step 1 of the lifecycle · creates the loan on-chain via Lending.applyFor()</div>
+          <div className="eyebrow">Step 1 · Synthetic INR application mapped to Borrower V3 (20 SIHCR-V1 features)</div>
           <h1>New loan application</h1>
         </div>
       </div>
       <div className="grid-2-1">
-        <Card title="Application details" icon={<FilePlus2 size={18} />} sub="Use synthetic values only — never real identity or bank data">
+        <Card title="Household & loan details (INR)" icon={<FilePlus2 size={18} />} sub="Use synthetic INR values only — never enter real Aadhaar, PAN, bank accounts, or personal records">
           <div className="presets">
-            <span className="muted"><Sparkles size={14} /> Quick-fill a synthetic profile, or type your own:</span>
+            <span className="muted"><Sparkles size={14} /> Prefill synthetic Indian household profile:</span>
             {PRESETS.map((p) => (
               <button key={p.name} className="chip" onClick={() => { setF((x) => ({ ...x, ...p.v })); setTouched(false); }}>
                 <b>{p.name}</b> <small>{p.note}</small>
@@ -94,9 +211,9 @@ export default function Apply() {
             <button className="chip" onClick={() => { setF(EMPTY); setTouched(false); }}>Clear</button>
           </div>
           {products.length > 0 && (
-            <Field label="Loan product" hint={product ? `${inr(product.min_amount)} – ${inr(product.max_amount)} · up to ${product.max_tenure_months} months · indicative ${pct(product.interest_rate_bps)} p.a.` : "Optional: checks your amount and tenure against the product limits"}>
+            <Field label="Loan product" hint={product ? `${inr(product.min_amount)} – ${inr(product.max_amount)} · up to ${product.max_tenure_months} months · ${pct(product.interest_rate_bps)} p.a.` : "Optional product bounds"}>
               <select value={productId} onChange={(e) => setProductId(e.target.value)}>
-                <option value="">No specific product</option>
+                <option value="">Standard synthetic rate (13.00% p.a.)</option>
                 {products.map((p) => <option key={p.product_id} value={p.product_id}>{p.name}</option>)}
               </select>
             </Field>
@@ -107,57 +224,78 @@ export default function Apply() {
                 {PURPOSES.map((p) => <option key={p} value={p}>{humanize(p)}</option>)}
               </select>
             </Field>
-            <Field label="Lending institution" hint="The bank whose officers will review this loan">
+            <Field label="Lending institution">
               <select value={f.issuing_institution_id} onChange={set("issuing_institution_id")}>
                 <option value="bank_issuing">bank_issuing · TrustLend Issuing Bank</option>
                 <option value="bank_partner_1">bank_partner_1 · Partner Bank</option>
               </select>
             </Field>
-            <Field label="Requested amount (₹)" error={err("requested_amount")}>
+            <Field label="Requested loan amount (₹)" error={err("requested_amount")}>
               <input inputMode="numeric" value={f.requested_amount} onChange={set("requested_amount")} placeholder="e.g. 250000" />
             </Field>
-            <Field label="Tenure (months)" error={err("tenure_months")}>
-              <input inputMode="numeric" value={f.tenure_months} onChange={set("tenure_months")} placeholder="e.g. 24" />
+            <Field label="Requested tenure (months)" error={err("tenure_months")}>
+              <input inputMode="numeric" value={f.tenure_months} onChange={set("tenure_months")} placeholder="e.g. 36" />
             </Field>
-            <Field label="Monthly income (₹)" error={err("monthly_income")}>
+            <Field label="Monthly household income (₹/mo)" hint={inc ? `Annual = ${inr(annualInc)}/yr` : "Gross monthly household cashflow"} error={err("monthly_income")}>
               <input inputMode="decimal" value={f.monthly_income} onChange={set("monthly_income")} placeholder="e.g. 65000" />
             </Field>
-            <Field label="Existing debt (₹)" error={err("existing_debt")}>
+            <Field label="Essential monthly expenditure (₹/mo)" hint="Food, housing, utilities, essentials" error={err("essential_monthly_expenditure")}>
+              <input inputMode="decimal" value={f.essential_monthly_expenditure} onChange={set("essential_monthly_expenditure")} placeholder="e.g. 19500" />
+            </Field>
+            <Field label="Existing monthly EMI obligations (₹/mo)" hint="Sum of active monthly loan EMIs" error={err("existing_monthly_emi")}>
+              <input inputMode="decimal" value={f.existing_monthly_emi} onChange={set("existing_monthly_emi")} placeholder="e.g. 2500" />
+            </Field>
+            <Field label="Emergency liquid savings (₹)" hint="Total cash / liquid reserve" error={err("emergency_savings")}>
+              <input inputMode="decimal" value={f.emergency_savings} onChange={set("emergency_savings")} placeholder="e.g. 180000" />
+            </Field>
+            <Field label="Outstanding existing debt (₹)" error={err("existing_debt")}>
               <input inputMode="decimal" value={f.existing_debt} onChange={set("existing_debt")} />
             </Field>
-            <Field label="On-time payments (count)" error={err("on_time_payments")}>
-              <input inputMode="numeric" value={f.on_time_payments} onChange={set("on_time_payments")} />
+            <Field label="Income variability (CV, optional)" hint="Std/Mean across months (e.g. 0.08 salaried, 0.35 seasonal)">
+              <input inputMode="decimal" value={f.historical_income_variability} onChange={set("historical_income_variability")} placeholder="leave blank if unknown" />
             </Field>
-            <Field label="Late payments (count)" error={err("late_payments")}>
-              <input inputMode="numeric" value={f.late_payments} onChange={set("late_payments")} />
+            <Field label="Prior credit accounts (optional)" hint="Blank stays null (not invented as 0)">
+              <input inputMode="numeric" value={f.prior_credit_count} onChange={set("prior_credit_count")} placeholder="null if thin file" />
             </Field>
-            <Field label="Credit history (months)" error={err("credit_history_months")}>
-              <input inputMode="numeric" value={f.credit_history_months} onChange={set("credit_history_months")} />
+            <Field label="Active credit accounts (optional)" error={err("active_credit_count")}>
+              <input inputMode="numeric" value={f.active_credit_count} onChange={set("active_credit_count")} placeholder="<= prior accounts" />
+            </Field>
+            <Field label="On-time installments paid (optional)">
+              <input inputMode="numeric" value={f.on_time_payments} onChange={set("on_time_payments")} placeholder="e.g. 22" />
+            </Field>
+            <Field label="Late installments count (optional)">
+              <input inputMode="numeric" value={f.late_payments} onChange={set("late_payments")} placeholder="e.g. 1" />
+            </Field>
+            <Field label="Max overdue days (optional)">
+              <input inputMode="numeric" value={f.max_overdue_days} onChange={set("max_overdue_days")} placeholder="e.g. 0" />
+            </Field>
+            <Field label="Card utilization decimal (optional)" hint="0.25 = 25% utilization" error={err("card_mean_utilization")}>
+              <input inputMode="decimal" value={f.card_mean_utilization} onChange={set("card_mean_utilization")} placeholder="null if no card" />
             </Field>
           </div>
           <div className="form-foot">
             <Btn onClick={submit}><Send size={16} /> Submit application</Btn>
-            <span className="muted">Submitting records a SHA-256 reference of this application on the local Hardhat chain.</span>
+            <span className="muted">Submitting hashes only structural metadata on-chain; private household finances stay off-chain.</span>
           </div>
         </Card>
 
         <div className="stack">
-          <Card title="Live affordability preview" icon={<Calculator size={18} />} sub="Client-side estimate, not a decision">
-            <div className="id-row"><span>Estimated EMI</span><b>{emi ? inr(Math.round(emi)) : "—"}</b></div>
-            <div className="id-row"><span>Indicative rate</span><b>{product ? pct(product.interest_rate_bps) : "11.00%"} p.a.</b></div>
-            <div className="id-row"><span>Debt service / income</span><b className={dti > 50 ? "bad-text" : dti > 35 ? "warn-text" : "ok-text"}>{dti ? dti.toFixed(1) + "%" : "—"}</b></div>
-            <div className="meter"><i style={{ width: Math.min(100, dti) + "%" }} className={dti > 50 ? "bad" : dti > 35 ? "warn" : "ok"} /></div>
-            <div className="id-row"><span>On-time ratio</span><b>{onTime + late ? ((onTime / (onTime + late)) * 100).toFixed(0) + "%" : "—"}</b></div>
+          <Card title="V3 cashflow & EMI preview" icon={<Calculator size={18} />} sub="Exact amortization matching SIHCR-V1 formulas">
+            <div className="id-row"><span>Proposed monthly EMI</span><b>{emi ? inr(Math.round(emi)) : "—"}</b></div>
+            <div className="id-row"><span>Total FOIR (EMIs / Income)</span><b className={totalFoir > 0.5 ? "bad-text" : totalFoir > 0.35 ? "warn-text" : "ok-text"}>{inc ? (totalFoir * 100).toFixed(1) + "%" : "—"}</b></div>
+            <div className="meter"><i style={{ width: Math.min(100, totalFoir * 100) + "%" }} className={totalFoir > 0.5 ? "bad" : totalFoir > 0.35 ? "warn" : "ok"} /></div>
+            <div className="id-row"><span>Net disposable margin</span><b className={netDisp < 0.1 ? "bad-text" : "ok-text"}>{inc ? (netDisp * 100).toFixed(1) + "%" : "—"}</b></div>
+            <div className="id-row"><span>Savings buffer</span><b>{monthlyObl > 0 ? savCover.toFixed(1) + " months" : "—"}</b></div>
           </Card>
-          <Card title="What the AI model will see" icon={<Info size={18} />} sub="Mapped by the backend into the trained XGBoost schema">
+          <Card title="Engineered Borrower V3 features" icon={<Info size={18} />} sub="Derived automatically by backend feature engineering">
             <div className="feature-map">
-              <div><code>AMT_INCOME_TOTAL</code><span>{inc ? inr(inc * 12) : "—"}</span><small>monthly income × 12</small></div>
-              <div><code>AMT_CREDIT</code><span>{amt ? inr(amt) : "—"}</span><small>requested amount</small></div>
-              <div><code>AMT_ANNUITY</code><span>{amt && n ? inr(Math.round((amt / n) * 12)) : "—"}</span><small>amount ÷ tenure × 12</small></div>
-              <div><code>outstanding_debt</code><span>{inr(Number(f.existing_debt) || 0)}</span><small>existing debt</small></div>
-              <div><code>late_payment_ratio</code><span>{onTime + late ? (late / (onTime + late)).toFixed(3) : "—"}</span><small>late ÷ all payments</small></div>
+              <div><code>credit_income</code><span>{annualInc ? (amt / annualInc).toFixed(3) : "—"}</span><small>requested ÷ annual income</small></div>
+              <div><code>annuity_income</code><span>{annualInc ? ((emi * 12) / annualInc).toFixed(3) : "—"}</span><small>(EMI × 12) ÷ annual income</small></div>
+              <div><code>total_foir</code><span>{inc ? totalFoir.toFixed(3) : "—"}</span><small>(existing EMI + proposed EMI) ÷ monthly income</small></div>
+              <div><code>essential_expense_to_income</code><span>{inc ? (essExp / inc).toFixed(3) : "—"}</span><small>essential exp ÷ monthly income</small></div>
+              <div><code>savings_to_monthly_obligation</code><span>{monthlyObl ? savCover.toFixed(2) : "—"}</span><small>savings ÷ (exp + all EMIs)</small></div>
             </div>
-            <p className="muted small">No protected attributes (gender, religion, caste, age) are collected or used. Unknown bureau history stays empty and is imputed by the model, never invented.</p>
+            <p className="muted small">Synthetic simulation only; not validated for real Indian lending. Missing bureau fields remain null and use V3 training median imputation.</p>
           </Card>
         </div>
       </div>

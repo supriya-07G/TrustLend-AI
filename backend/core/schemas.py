@@ -77,6 +77,25 @@ class RepaymentHistoryInput(BaseModel):
     late_payments: int = Field(ge=0, default=0)
     existing_debt: Decimal = Field(ge=Decimal("0"), default=Decimal("0.00"))
     credit_history_months: int = Field(ge=0, default=24)
+    # V3 Raw Household Financial Fields (INR monthly/annual distinction preserved)
+    annual_income: Optional[Decimal] = Field(default=None, gt=Decimal("0"))
+    essential_monthly_expenditure: Optional[Decimal] = Field(default=None, ge=Decimal("0"))
+    existing_monthly_emi: Optional[Decimal] = Field(default=None, ge=Decimal("0"))
+    emergency_savings: Optional[Decimal] = Field(default=None, ge=Decimal("0"))
+    proposed_emi: Optional[Decimal] = Field(default=None, gt=Decimal("0"))
+    interest_rate_annual: Optional[float] = Field(default=None, gt=0.0, le=1.0)
+    requested_goods_price: Optional[Decimal] = Field(default=None, gt=Decimal("0"))
+    historical_income_variability: Optional[float] = Field(default=None, ge=0.0, le=5.0)
+    prior_credit_count: Optional[int] = Field(default=None, ge=0)
+    active_credit_count: Optional[int] = Field(default=None, ge=0)
+    max_overdue_days: Optional[float] = Field(default=None, ge=0.0)
+    late_payment_ratio: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    paid_installment_count: Optional[int] = Field(default=None, ge=0)
+    bureau_delinquent_month_ratio: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    previous_refusal_ratio: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    pos_mean_days_past_due: Optional[float] = Field(default=None, ge=0.0)
+    card_mean_utilization: Optional[float] = Field(default=None, ge=0.0, le=5.0)
+    mean_payment_delay: Optional[float] = Field(default=None, ge=0.0)
 
 
 class LoanApplicationCreate(BaseModel):
@@ -116,30 +135,61 @@ class LoanApplicationResponse(BaseModel):
 class TopFactor(BaseModel):
     feature: str
     importance_or_contribution: float
+    delta_probability: Optional[float] = None
     direction: Literal["increases_risk", "decreases_risk"]
 
 
 class MLPredictionResponse(BaseModel):
+    assessment_id: Optional[str] = None
+    assessment_type: str = "borrower"
     loan_id: str
     risk_category: RiskCategory
     risk_score: float = Field(ge=0.0, le=100.0)
+    risk_probability: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    risk_score_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     model_name: str
     model_version: str
+    training_dataset: str = "SIHCR-V1"
+    training_data_type: str = "synthetic_indian"
+    prediction_target: str = "Simulated >=90 DPD within 12 months"
+    prediction_horizon: str = "12 months"
+    review_threshold: Optional[float] = None
+    review_flag: bool = False
+    human_review_required: bool = True
+    calibrated: bool = True
+    explanation_method: str = "baseline_replacement_sensitivity"
     top_factors: list[TopFactor] = Field(default_factory=list)
     explanation: str
-    disclaimer: str = "demo risk indication only"
+    artifact_checksum: Optional[str] = None
+    assessment_timestamp: Optional[datetime] = None
+    disclaimer: str = "Synthetic simulation only; not validated for real Indian lending."
     is_genuine: bool = True
 
 
 class LenderRiskPredictionResponse(BaseModel):
+    assessment_id: Optional[str] = None
+    assessment_type: str = "lender"
     institution_id: str
     risk_category: RiskCategory
     risk_score: float = Field(ge=0.0, le=100.0)
+    risk_probability: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    risk_score_pct: Optional[float] = Field(default=None, ge=0.0, le=100.0)
     model_name: str
     model_version: str
+    training_dataset: str = "SIFIR-V1"
+    training_data_type: str = "synthetic_indian"
+    prediction_target: str = "Simulated institutional distress within 4 quarters"
+    prediction_horizon: str = "4 quarters"
+    review_threshold: Optional[float] = None
+    review_flag: bool = False
+    human_review_required: bool = True
+    calibrated: bool = True
+    explanation_method: str = "baseline_replacement_sensitivity"
     top_factors: list[TopFactor] = Field(default_factory=list)
     explanation: str
-    disclaimer: str = "demo institutional risk indication only"
+    artifact_checksum: Optional[str] = None
+    assessment_timestamp: Optional[datetime] = None
+    disclaimer: str = "Synthetic simulation only; not validated for real Indian lending."
     is_genuine: bool = True
 
 

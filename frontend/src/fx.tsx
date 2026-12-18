@@ -152,14 +152,15 @@ export function Typewriter({ text, speed = 12 }: { text: string; speed?: number 
   );
 }
 
-/** Animated ring showing the model's probability-style risk score (0–100). */
+/** Animated ring showing the calibrated simulated risk probability (accepts 0..1 prob or 0..100 pct). */
 export function RiskGauge({ score, category }: { score: number; category: string }) {
+  const pctScore = score >= 0 && score <= 1.0 ? score * 100.0 : score;
   const r = 58, c = 2 * Math.PI * r;
-  const [shown, setShown] = useState(reduced() ? score : 0);
+  const [shown, setShown] = useState(reduced() ? pctScore : 0);
   useEffect(() => {
-    const id = requestAnimationFrame(() => setShown(score));
+    const id = requestAnimationFrame(() => setShown(pctScore));
     return () => cancelAnimationFrame(id);
-  }, [score]);
+  }, [pctScore]);
   const frac = Math.max(0.02, Math.min(1, shown / 100));
   const color = category === "LOW" ? "var(--ok)" : category === "MEDIUM" ? "var(--warn)" : "var(--bad)";
   return (
@@ -170,8 +171,8 @@ export function RiskGauge({ score, category }: { score: number; category: string
           strokeDasharray={c} strokeDashoffset={c * (1 - frac)} />
       </svg>
       <div className="gauge-text">
-        <b style={{ color }}><CountUp value={score} format={(n) => (score > 0 && score < 0.1 ? n.toFixed(4) : n.toFixed(2))} /></b>
-        <small>risk score / 100</small>
+        <b style={{ color }}><CountUp value={pctScore} format={(n) => (pctScore > 0 && pctScore < 0.1 ? n.toFixed(4) + "%" : n.toFixed(2) + "%")} /></b>
+        <small>sim. default prob.</small>
         <span className={"pill " + category.toLowerCase()}>{category}</span>
       </div>
     </div>

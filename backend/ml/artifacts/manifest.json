@@ -1,0 +1,386 @@
+{
+  "v2": {
+    "borrower": {
+      "model_name": "XGBoost",
+      "model_version": "2.0",
+      "sha256": "e300824a23265be08003b774b9ac094c8d63960fafa144f63824362d40028359",
+      "native_sha256": "a9eea15865ab428bed3c66b9f65430bcf246fbd5eba134dc5d32bd838e7bd9c0",
+      "input_schema": {
+        "required_keys": [
+          "AMT_INCOME_TOTAL",
+          "AMT_CREDIT",
+          "AMT_ANNUITY",
+          "AMT_GOODS_PRICE",
+          "DAYS_EMPLOYED",
+          "prior_credit_count",
+          "max_overdue_days",
+          "outstanding_debt",
+          "late_payment_ratio",
+          "paid_installment_count",
+          "bureau_delinquent_month_ratio",
+          "previous_refusal_ratio",
+          "pos_mean_days_past_due",
+          "card_mean_utilization",
+          "active_credit_count",
+          "mean_credit_amount",
+          "mean_overdue_amount",
+          "mean_payment_delay",
+          "mean_payment_shortfall"
+        ],
+        "units": "Home Credit native units, not validated INR"
+      },
+      "metrics": {
+        "champion": "XGBoost",
+        "test_rows": 61503,
+        "test_positives": 4965,
+        "average_precision": 0.1949666954767015,
+        "roc_auc": 0.7091519781703022,
+        "brier": 0.07021502705173557,
+        "precision": 0.21552403467297085,
+        "recall": 0.33051359516616313,
+        "f1": 0.2609110422132125,
+        "calibrated": true
+      }
+    },
+    "lender": {
+      "model_name": "XGBoost",
+      "model_version": "2.0",
+      "sha256": "8472ddb014efd9c3c26a7398e98829a2245d21d72bbc0c555bdc97e1c5682cb3",
+      "native_sha256": "757394e00f39cac9221e5e56e337fd156d970e053b634b36dd628002d919b5ef",
+      "input_schema": {
+        "required_keys": [
+          "ASSET",
+          "LIAB",
+          "DEP",
+          "EQTOT",
+          "NETINC",
+          "CHBAL",
+          "LNLSNET",
+          "NAASSET",
+          "COREDEP",
+          "ROA",
+          "ROE",
+          "NIMY",
+          "report_quarter",
+          "asset_growth_yoy",
+          "deposit_growth_yoy"
+        ],
+        "optional_keys": [
+          "equity_ratio_change",
+          "cash_ratio_change",
+          "roa_change",
+          "deposit_growth_qoq"
+        ],
+        "units": "FDIC thousands of USD; quarterly reporting"
+      },
+      "metrics": {
+        "champion": "XGBoost",
+        "test_rows": 81486,
+        "test_positives": 37,
+        "average_precision": 0.03417140175038174,
+        "roc_auc": 0.6936457999086147,
+        "brier": 0.0004565088021700424,
+        "precision": 0.2857142857142857,
+        "recall": 0.05405405405405406,
+        "f1": 0.09090909090909091,
+        "calibrated": true
+      }
+    }
+  },
+  "v3": {
+    "borrower": {
+      "model_name": "XGBoost",
+      "model_version": "V3",
+      "dataset": "SIHCR-V1",
+      "dataset_type": "synthetic_indian",
+      "feature_count": 20,
+      "artifact_path": "backend/ml/artifacts/v3/borrower/portable_bundle.json",
+      "bundle_path": "backend/ml/artifacts/v3/borrower/model_bundle.pkl",
+      "sha256": "83f72e6d017c0290340521ab9f89d08e1eda40229408a50aed717ad5f5600c97",
+      "bundle_sha256": "71185006b32c6faf05fe9a997b9bf9ba43c49451f9f0817994894ecbb52ebba0",
+      "native_sha256": "b1700e5170ed4be43e8c3b6f203fbb6c2cf81f468a9e452e49328078f1a34249",
+      "files_sha256": {
+        "XGBoost.pkl": "17234b6915f4b73c8fef25e6d5cd05c6041ec25e1532b67571dbe7a7dd3eb1ea",
+        "xgboost.ubj": "b1700e5170ed4be43e8c3b6f203fbb6c2cf81f468a9e452e49328078f1a34249",
+        "leaderboard.csv": "c649ca00a06ade611fb1685eafb27a2af1d63d55ea33c243685b7d7a6fab72b8",
+        "Calibration.png": "2c0d346d23e098ec572ccbd7319b4dd03dd7efa62fb43a2ca264a0fdc16eb222",
+        "sample_predictions.json": "5189a8b9127c9fc4d3738d7ffaea891a0d2af3dcbc7a4bddbaaed56f2a2ffa4d",
+        "LightGBM.pkl": "02d515b7b612d2724c172ba999b13d79d99c32a07bb8ef673cd20840716df734",
+        "ROC.png": "8b3809a873b9a09bbbee56d3d8cb5176247efc8c4a86413f5b6dfb971fbb1bd9",
+        "metrics.csv": "de1f80c8d9dbbeee31d0c1dd22cfe792b696a0d8727e5aad8106543380877f8a",
+        "Logistic_Regression.pkl": "44338fc167d335ed1aa98089e55d14a557eda0123dae1d35c9d7ec3f34d11140",
+        "Precision\u2013recall.png": "ad788a226a3903f098e79775b620b98fc2f2d2e72aae3cf31215e8f7fcf103d4",
+        "input_schema.json": "3ca4a8c519ee80f66b2c0cd37128262da196ef762323b6e091960a0a40eb89cf",
+        "lightgbm.txt": "5c46dc89e8c7796894b895330a56114721ee7f02966ec5ed8795766cdc6bc052",
+        "model_card.md": "8e12df24159c710dc88c1be821b685d2671aca8bf32f2eee4a3396125996e067",
+        "requirements.txt": "646fcad0074ffd493da55858c5a241e7ab02a4974e93d1b3acdd3fab0bafb334",
+        "model_bundle.pkl": "71185006b32c6faf05fe9a997b9bf9ba43c49451f9f0817994894ecbb52ebba0",
+        "portable_bundle.json": "83f72e6d017c0290340521ab9f89d08e1eda40229408a50aed717ad5f5600c97"
+      },
+      "metrics": {
+        "champion": "XGBoost",
+        "calibrated": true,
+        "split": "test",
+        "algorithm": "XGBoost",
+        "roc_auc": 0.987111246127824,
+        "average_precision": 0.7360245845201254,
+        "accuracy": 0.9782333333333333,
+        "precision": 0.6042830540037244,
+        "recall": 0.7400228050171037,
+        "f1": 0.6652998462327012,
+        "brier": 0.013506886662697308,
+        "threshold": 0.279637872769304,
+        "stress": {
+          "split": "stress",
+          "algorithm": "XGBoost",
+          "roc_auc": 0.9677738939279864,
+          "average_precision": 0.7418391575090295,
+          "accuracy": 0.959575,
+          "precision": 0.712432915921288,
+          "recall": 0.6205687573042462,
+          "f1": 0.6633354153653966,
+          "brier": 0.03097226680781894,
+          "threshold": 0.279637872769304
+        },
+        "leaderboard": [
+          {
+            "algorithm": "XGBoost",
+            "average_precision": 0.7101480370566896,
+            "roc_auc": 0.9839392908722652
+          },
+          {
+            "algorithm": "LightGBM",
+            "average_precision": 0.7096681114720819,
+            "roc_auc": 0.9832131214319199
+          },
+          {
+            "algorithm": "Logistic Regression",
+            "average_precision": 0.6845232166330406,
+            "roc_auc": 0.9824318050860522
+          }
+        ],
+        "metrics_table": [
+          {
+            "split": "test",
+            "algorithm": "Logistic Regression",
+            "roc_auc": 0.9867173676261862,
+            "average_precision": 0.7210758110852304,
+            "accuracy": 0.9783,
+            "precision": 0.6050185873605948,
+            "recall": 0.74230330672748,
+            "f1": 0.6666666666666666,
+            "brier": 0.013842107646349022,
+            "threshold": 0.2683235431739058
+          },
+          {
+            "split": "test",
+            "algorithm": "LightGBM",
+            "roc_auc": 0.9869513063982822,
+            "average_precision": 0.7394619551393349,
+            "accuracy": 0.9782666666666666,
+            "precision": 0.60543580131209,
+            "recall": 0.7366020524515393,
+            "f1": 0.6646090534979424,
+            "brier": 0.013428392504043643,
+            "threshold": 0.28473030749966133
+          },
+          {
+            "split": "test",
+            "algorithm": "XGBoost",
+            "roc_auc": 0.987111246127824,
+            "average_precision": 0.7360245845201254,
+            "accuracy": 0.9782333333333333,
+            "precision": 0.6042830540037244,
+            "recall": 0.7400228050171037,
+            "f1": 0.6652998462327012,
+            "brier": 0.013506886662697308,
+            "threshold": 0.279637872769304
+          },
+          {
+            "split": "stress",
+            "algorithm": "Logistic Regression",
+            "roc_auc": 0.9659462108594679,
+            "average_precision": 0.7310286570022837,
+            "accuracy": 0.958175,
+            "precision": 0.7033666969972703,
+            "recall": 0.6022594468250877,
+            "f1": 0.6488982161594963,
+            "brier": 0.03187522585022271,
+            "threshold": 0.2683235431739058
+          },
+          {
+            "split": "stress",
+            "algorithm": "LightGBM",
+            "roc_auc": 0.9672249375383173,
+            "average_precision": 0.7400562590100095,
+            "accuracy": 0.959625,
+            "precision": 0.7117437722419929,
+            "recall": 0.6232956758862486,
+            "f1": 0.6645898234683282,
+            "brier": 0.031005328482575784,
+            "threshold": 0.28473030749966133
+          },
+          {
+            "split": "stress",
+            "algorithm": "XGBoost",
+            "roc_auc": 0.9677738939279864,
+            "average_precision": 0.7418391575090295,
+            "accuracy": 0.959575,
+            "precision": 0.712432915921288,
+            "recall": 0.6205687573042462,
+            "f1": 0.6633354153653966,
+            "brier": 0.03097226680781894,
+            "threshold": 0.279637872769304
+          }
+        ]
+      }
+    },
+    "lender": {
+      "model_name": "Logistic Regression",
+      "model_version": "V3",
+      "dataset": "SIFIR-V1",
+      "dataset_type": "synthetic_indian",
+      "feature_count": 19,
+      "artifact_path": "backend/ml/artifacts/v3/lender/portable_bundle.json",
+      "bundle_path": "backend/ml/artifacts/v3/lender/model_bundle.pkl",
+      "sha256": "906e464afc660c46155a8755a2c6738aa9821799c1e279f3e6b400498b802577",
+      "bundle_sha256": "37b63cb65331a937606b9ba7c98383aa79bd0a0559aead7b5dc60518fc9f29cb",
+      "native_sha256": "0c824e3d784932ceb46fe5801907768336dd38838ee41169ad54d4db26a36701",
+      "files_sha256": {
+        "XGBoost.pkl": "5f825f0dde2fcd58698bd97cb542441eb5e7687256c0cbf0123cd4082517ad10",
+        "lightgbm.txt": "2b489de7cd164d2df1cf9b6344d3e97298e30f84bd2364e9c916cb1cf0f8a324",
+        "xgboost.ubj": "0c824e3d784932ceb46fe5801907768336dd38838ee41169ad54d4db26a36701",
+        "Calibration.png": "1a6246f160aaa6387864721f4c3aef6a5bdcedc4529f14adc1ca271337fd1bc1",
+        "leaderboard.csv": "f0ca0d98a1301b680f135d01d048dfa675fd696e9408fca89489735b6d0546aa",
+        "model_card.md": "d6380f9551971f5970ed14a368d5fb40215fc717b0be89fb090eca8b81ceee9b",
+        "metrics.csv": "23844a99f49152948e8b1d6fa087ebf8a8ec706fa28299187d14617ff2a1d2ab",
+        "model_bundle.pkl": "37b63cb65331a937606b9ba7c98383aa79bd0a0559aead7b5dc60518fc9f29cb",
+        "input_schema.json": "b699bc29f14bdfb1858974cdce4ad37af9c98086f865f59bdd77b2ff3000146f",
+        "LightGBM.pkl": "ea055305bc8263a17ec5423efeeaa33a2e467f4b9adc540260ad233a474ab1b0",
+        "sample_predictions.json": "6df02891dfaf292db07249293acc5b77b5a7e7e119805b0acdf21a96f2b23dd4",
+        "Precision\u2013recall.png": "8fc9497bffc3f7b06c772c9012289dc463ea339220aca8dc2fdfebbad290b741",
+        "Logistic_Regression.pkl": "9e6a28fa4e4579e854121102e41621e94fd568e942319321d757314388e65088",
+        "ROC.png": "eb91cfbfb70e1b774357504a1c9f41d41828c196cf45f973587f24f835c4eb50",
+        "requirements.txt": "646fcad0074ffd493da55858c5a241e7ab02a4974e93d1b3acdd3fab0bafb334",
+        "portable_bundle.json": "906e464afc660c46155a8755a2c6738aa9821799c1e279f3e6b400498b802577"
+      },
+      "metrics": {
+        "champion": "Logistic Regression",
+        "calibrated": true,
+        "split": "test",
+        "algorithm": "Logistic Regression",
+        "roc_auc": 0.847744101351468,
+        "average_precision": 0.15333687832133272,
+        "accuracy": 0.7531538316701186,
+        "precision": 0.02546816479400749,
+        "recall": 0.7727272727272727,
+        "f1": 0.049311094996374184,
+        "brier": 0.008090191216823722,
+        "threshold": 0.006046620294048134,
+        "stress": {
+          "split": "stress",
+          "algorithm": "Logistic Regression",
+          "roc_auc": 0.6309433604314622,
+          "average_precision": 0.04341644984451269,
+          "accuracy": 0.6233151183970856,
+          "precision": 0.0425531914893617,
+          "recall": 0.6063348416289592,
+          "f1": 0.07952522255192879,
+          "brier": 0.02645896250329439,
+          "threshold": 0.006046620294048134
+        },
+        "leaderboard": [
+          {
+            "algorithm": "Logistic Regression",
+            "average_precision": 0.02103724558092708,
+            "roc_auc": 0.794126570845946
+          },
+          {
+            "algorithm": "XGBoost",
+            "average_precision": 0.012255802357257213,
+            "roc_auc": 0.749645435109333
+          },
+          {
+            "algorithm": "LightGBM",
+            "average_precision": 0.011720960812994003,
+            "roc_auc": 0.7213225799623209
+          }
+        ],
+        "metrics_table": [
+          {
+            "split": "test",
+            "algorithm": "Logistic Regression",
+            "roc_auc": 0.847744101351468,
+            "average_precision": 0.15333687832133272,
+            "accuracy": 0.7531538316701186,
+            "precision": 0.02546816479400749,
+            "recall": 0.7727272727272727,
+            "f1": 0.049311094996374184,
+            "brier": 0.008090191216823722,
+            "threshold": 0.006046620294048134
+          },
+          {
+            "split": "test",
+            "algorithm": "LightGBM",
+            "roc_auc": 0.7641705645787665,
+            "average_precision": 0.04128556140933807,
+            "accuracy": 0.7258520052720768,
+            "precision": 0.019727891156462583,
+            "recall": 0.6590909090909091,
+            "f1": 0.03830911492734478,
+            "brier": 0.00815660798175398,
+            "threshold": 0.0057780369223092995
+          },
+          {
+            "split": "test",
+            "algorithm": "XGBoost",
+            "roc_auc": 0.7852883304278785,
+            "average_precision": 0.0361285822156664,
+            "accuracy": 0.781020523441913,
+            "precision": 0.023829787234042554,
+            "recall": 0.6363636363636364,
+            "f1": 0.04593929450369155,
+            "brier": 0.008158859083819768,
+            "threshold": 0.00736458064689588
+          },
+          {
+            "split": "stress",
+            "algorithm": "Logistic Regression",
+            "roc_auc": 0.6309433604314622,
+            "average_precision": 0.04341644984451269,
+            "accuracy": 0.6233151183970856,
+            "precision": 0.0425531914893617,
+            "recall": 0.6063348416289592,
+            "f1": 0.07952522255192879,
+            "brier": 0.02645896250329439,
+            "threshold": 0.006046620294048134
+          },
+          {
+            "split": "stress",
+            "algorithm": "LightGBM",
+            "roc_auc": 0.5615817116426344,
+            "average_precision": 0.03876351747028867,
+            "accuracy": 0.6818457802064359,
+            "precision": 0.03489724699495929,
+            "recall": 0.4072398190045249,
+            "f1": 0.06428571428571428,
+            "brier": 0.026543413472291184,
+            "threshold": 0.0057780369223092995
+          },
+          {
+            "split": "stress",
+            "algorithm": "XGBoost",
+            "roc_auc": 0.6078350443285336,
+            "average_precision": 0.06245521884599185,
+            "accuracy": 0.6797814207650273,
+            "precision": 0.04311649016641452,
+            "recall": 0.5158371040723982,
+            "f1": 0.07958115183246073,
+            "brier": 0.02642742836514139,
+            "threshold": 0.00736458064689588
+          }
+        ]
+      }
+    }
+  }
+}

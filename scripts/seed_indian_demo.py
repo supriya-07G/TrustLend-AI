@@ -90,7 +90,11 @@ def seed_all() -> None:
             "requested_amount": 60000,
             "monthly_income": 42000,
             "tenure_months": 12,
-            "repayment_history": {"on_time_payments": 18, "late_payments": 0, "existing_debt": 5000, "credit_history_months": 30},
+            "repayment_history": {
+                "on_time_payments": 18, "late_payments": 0, "existing_debt": 5000, "credit_history_months": 30,
+                "essential_monthly_expenditure": 14000, "existing_monthly_emi": 1500, "emergency_savings": 85000,
+                "prior_credit_count": 3, "active_credit_count": 1, "historical_income_variability": 0.08,
+            },
             "reason": "Consistent UPI merchant cashflow and clean repayment record.",
             "repay": 15000,
         },
@@ -102,7 +106,11 @@ def seed_all() -> None:
             "requested_amount": 40000,
             "monthly_income": 35000,
             "tenure_months": 12,
-            "repayment_history": {"on_time_payments": 24, "late_payments": 0, "existing_debt": 0, "credit_history_months": 36},
+            "repayment_history": {
+                "on_time_payments": 24, "late_payments": 0, "existing_debt": 0, "credit_history_months": 36,
+                "essential_monthly_expenditure": 11500, "existing_monthly_emi": 0, "emergency_savings": 95000,
+                "prior_credit_count": 2, "active_credit_count": 0, "historical_income_variability": 0.07,
+            },
             "reason": "Strong co-op track record; full principal repaid early.",
             "repay": 40000,
         },
@@ -114,7 +122,11 @@ def seed_all() -> None:
             "requested_amount": 75000,
             "monthly_income": 48000,
             "tenure_months": 18,
-            "repayment_history": {"on_time_payments": 15, "late_payments": 1, "existing_debt": 8000, "credit_history_months": 24},
+            "repayment_history": {
+                "on_time_payments": 15, "late_payments": 1, "existing_debt": 8000, "credit_history_months": 24,
+                "essential_monthly_expenditure": 16500, "existing_monthly_emi": 2000, "emergency_savings": 72000,
+                "prior_credit_count": 3, "active_credit_count": 1, "historical_income_variability": 0.11,
+            },
             "reason": "Escrow funded; ready for simulated disbursement release.",
         },
         {
@@ -125,7 +137,11 @@ def seed_all() -> None:
             "requested_amount": 120000,
             "monthly_income": 55000,
             "tenure_months": 24,
-            "repayment_history": {"on_time_payments": 10, "late_payments": 2, "existing_debt": 18000, "credit_history_months": 18},
+            "repayment_history": {
+                "on_time_payments": 10, "late_payments": 2, "existing_debt": 18000, "credit_history_months": 18,
+                "essential_monthly_expenditure": 19000, "existing_monthly_emi": 3500, "emergency_savings": 64000,
+                "prior_credit_count": 4, "active_credit_count": 2, "historical_income_variability": 0.16,
+            },
         },
         {
             "target": "SUBMITTED",
@@ -135,7 +151,11 @@ def seed_all() -> None:
             "requested_amount": 30000,
             "monthly_income": 25000,
             "tenure_months": 12,
-            "repayment_history": {"on_time_payments": 6, "late_payments": 0, "existing_debt": 2000, "credit_history_months": 12},
+            "repayment_history": {
+                "on_time_payments": 6, "late_payments": 0, "existing_debt": 2000, "credit_history_months": 12,
+                "essential_monthly_expenditure": 9500, "existing_monthly_emi": 500, "emergency_savings": 35000,
+                "prior_credit_count": 1, "active_credit_count": 1, "historical_income_variability": 0.14,
+            },
         },
         {
             "target": "REJECTED",
@@ -145,7 +165,11 @@ def seed_all() -> None:
             "requested_amount": 250000,
             "monthly_income": 22000,
             "tenure_months": 12,
-            "repayment_history": {"on_time_payments": 4, "late_payments": 5, "existing_debt": 95000, "credit_history_months": 10},
+            "repayment_history": {
+                "on_time_payments": 4, "late_payments": 5, "existing_debt": 95000, "credit_history_months": 10,
+                "essential_monthly_expenditure": 11000, "existing_monthly_emi": 6500, "emergency_savings": 6000,
+                "prior_credit_count": 5, "active_credit_count": 4, "historical_income_variability": 0.34,
+            },
             "reason": "High debt-to-income ratio and multiple late installments.",
         },
     ]

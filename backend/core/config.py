@@ -48,14 +48,24 @@ class Settings:
     # Static demo tokens + /demo/session skip password, 2FA and step-up. Turn off for a locked-down demo.
     allow_demo_tokens: bool = os.getenv("ALLOW_DEMO_TOKENS", "true").lower() == "true"
 
-    # Dual ML Model Artifacts (missing-model-safe)
+    # Dual ML Model Artifacts (missing-model-safe, versioned V3 active / V2 rollback)
+    borrower_model_version: str = os.getenv("BORROWER_MODEL_VERSION", "V3").upper()
+    lender_model_version: str = os.getenv("LENDER_MODEL_VERSION", "V3").upper()
     borrower_model_path: str = os.getenv(
-        "BORROWER_MODEL_PATH", "models/borrower/portable_model.json"
+        "BORROWER_MODEL_PATH",
+        "backend/ml/artifacts/v3/borrower/portable_bundle.json"
+        if os.getenv("BORROWER_MODEL_VERSION", "V3").upper() == "V3"
+        else "models/borrower/portable_model.json",
     )
     lender_model_path: str = os.getenv(
-        "LENDER_MODEL_PATH", "models/lender/portable_model.json"
+        "LENDER_MODEL_PATH",
+        "backend/ml/artifacts/v3/lender/portable_bundle.json"
+        if os.getenv("LENDER_MODEL_VERSION", "V3").upper() == "V3"
+        else "models/lender/portable_model.json",
     )
-    model_manifest_path: str = os.getenv("MODEL_MANIFEST_PATH", "models/manifest.json")
+    model_manifest_path: str = os.getenv(
+        "MODEL_MANIFEST_PATH", "backend/ml/artifacts/manifest.json"
+    )
 
     # P3 Blockchain & IPFS Integrations
     chain_enabled: bool = os.getenv("CHAIN_ENABLED", "false").lower() == "true"

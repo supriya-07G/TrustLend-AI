@@ -17,3 +17,8 @@
 ## DEC-004: Dual Supabase JWT Verification (ES256 JWKS + HS256)
 - **Decision**: Support both ECC P-256 (`ES256` via `SUPABASE_JWKS_JSON`) and legacy `HS256` (`SUPABASE_JWT_SECRET`) in `backend/auth/dependencies.py`.
 - **Reason**: Supabase project `nmeftytqapmavtsxebkk` uses ES256 signing keys alongside legacy HS256 support.
+
+## DEC-005: V3 Portable Serving Bundle + Versioned Registry (`V3` Active / `V2` Rollback)
+- **Decision**: Extract `trustlend_borrower_v3.zip` (`XGBoost`, 20 features, `SIHCR-V1`) and `trustlend_lender_v3.zip` (`Logistic Regression`, 19 features, `SIFIR-V1`) into `backend/ml/artifacts/v3/`, archive V2 in `backend/ml/artifacts/v2/`, and serve V3 via checksum-verified `portable_bundle.json` + native `xgboost.ubj` + linear LR + Platt calibrator in pure NumPy/SciPy (`backend/ml/adapters/v3.py`), while pinning exact V3 dependencies (`scikit-learn==1.6.1`, `numpy==2.1.3`, `pandas==2.3.3`, `lightgbm==4.6.0`, `xgboost==3.4.1`, `joblib==1.6.0`) in `requirements.txt` for Python 3.12 containers.
+- **Reason**: Direct `joblib.load()` on `model_bundle.pkl` triggers `XGBoostError: input stream corrupted` on Python 3.14 and `SimpleImputer._fill_dtype` / `LogisticRegression.alpha` version drift on scikit-learn `1.10.0` vs `1.6.1`, whereas `portable_bundle.json` + `xgboost.ubj` reproduces `sample_predictions.json` within `1.21e-10` (borrower) and `0.00e+00` (lender).
+- **Affected Components**: `backend/ml/registry.py`, `backend/ml/adapters/v3.py`, `backend/ml/schemas/v3.py`, `backend/ml/services/feature_engineering.py`, `requirements.txt`, `Dockerfile`.

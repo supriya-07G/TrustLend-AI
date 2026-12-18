@@ -84,13 +84,28 @@ class RiskAssessmentORM(Base):
     __tablename__ = "risk_assessments"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    assessment_id = Column(String(64), nullable=True, index=True)
     loan_id = Column(String(64), ForeignKey("loan_applications.loan_id"), nullable=False, index=True)
     subject_type = Column(String(16), nullable=False, default="BORROWER")  # BORROWER | LENDER
-    status = Column(String(32), nullable=False, default="COMPLETED")  # COMPLETED | WAITING_FOR_MODEL
+    subject_id = Column(String(64), nullable=True)
+    status = Column(String(32), nullable=False, default="COMPLETED")  # COMPLETED | WAITING_FOR_MODEL | FAILED
     risk_category = Column(String(16), nullable=True)
     risk_score = Column(Float, nullable=True)
     model_name = Column(String(64), nullable=True)
     model_version = Column(String(32), nullable=True)
+    training_dataset = Column(String(64), nullable=True)
+    training_data_type = Column(String(32), nullable=True)
+    prediction_target = Column(String(128), nullable=True)
+    prediction_horizon = Column(String(32), nullable=True)
+    review_threshold = Column(Float, nullable=True)
+    review_flag = Column(Boolean, nullable=False, default=False)
+    human_review_required = Column(Boolean, nullable=False, default=True)
+    calibrated = Column(Boolean, nullable=False, default=True)
+    explanation_method = Column(String(64), nullable=True)
+    artifact_checksum = Column(String(128), nullable=True)
+    disclaimer = Column(Text, nullable=True)
+    input_snapshot = Column(JSON, nullable=False, default=dict)
+    output_snapshot = Column(JSON, nullable=False, default=dict)
     top_factors = Column(JSON, nullable=False, default=list)
     explanation = Column(Text, nullable=False)
     is_genuine = Column(Boolean, nullable=False, default=True)

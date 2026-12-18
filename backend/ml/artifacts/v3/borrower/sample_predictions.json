@@ -1,0 +1,170 @@
+[
+  {
+    "input": {
+      "credit_income": 0.59537,
+      "annuity_income": 0.106379,
+      "credit_goods": 0.980236,
+      "existing_debt_to_income": 0.0,
+      "total_foir": 0.106379,
+      "essential_expense_to_income": 0.283522,
+      "savings_to_monthly_obligation": 7.723664,
+      "net_disposable_margin_ratio": 0.610099,
+      "historical_income_variability": 0.1134,
+      "requested_tenure_years": 10.0,
+      "prior_credit_count": 4.0,
+      "active_credit_count": 0.0,
+      "max_overdue_days": 1.0,
+      "late_payment_ratio": 0.152174,
+      "paid_installment_count": 46.0,
+      "bureau_delinquent_month_ratio": 0.150912,
+      "previous_refusal_ratio": 0.0,
+      "pos_mean_days_past_due": null,
+      "card_mean_utilization": null,
+      "mean_payment_delay": 1.429
+    },
+    "output": {
+      "assessment_type": "borrower",
+      "model_name": "XGBoost",
+      "model_version": "V3",
+      "risk_score": 7.648429693286649e-06,
+      "risk_category": "LOW",
+      "review_flag": false,
+      "human_review_required": true,
+      "top_factors": [
+        {
+          "feature": "savings_to_monthly_obligation",
+          "delta_probability": -1.889438424311246e-05
+        },
+        {
+          "feature": "total_foir",
+          "delta_probability": -8.656514969656732e-06
+        },
+        {
+          "feature": "historical_income_variability",
+          "delta_probability": -2.866980528072879e-06
+        },
+        {
+          "feature": "essential_expense_to_income",
+          "delta_probability": 1.9127076580821444e-06
+        },
+        {
+          "feature": "bureau_delinquent_month_ratio",
+          "delta_probability": 1.6032532837266276e-06
+        }
+      ],
+      "disclaimer": "Synthetic simulation only; not validated for real Indian lending."
+    }
+  },
+  {
+    "input": {
+      "credit_income": 0.207502,
+      "annuity_income": 0.222309,
+      "credit_goods": 0.686489,
+      "existing_debt_to_income": 0.117737,
+      "total_foir": 0.274889,
+      "essential_expense_to_income": 0.265355,
+      "savings_to_monthly_obligation": 7.437368,
+      "net_disposable_margin_ratio": 0.459756,
+      "historical_income_variability": 0.3767,
+      "requested_tenure_years": 1.0,
+      "prior_credit_count": 4.0,
+      "active_credit_count": 2.0,
+      "max_overdue_days": 17.0,
+      "late_payment_ratio": 0.090909,
+      "paid_installment_count": 66.0,
+      "bureau_delinquent_month_ratio": 0.083824,
+      "previous_refusal_ratio": 0.0,
+      "pos_mean_days_past_due": 0.0,
+      "card_mean_utilization": null,
+      "mean_payment_delay": 1.281
+    },
+    "output": {
+      "assessment_type": "borrower",
+      "model_name": "XGBoost",
+      "model_version": "V3",
+      "risk_score": 9.477665077992827e-05,
+      "risk_category": "LOW",
+      "review_flag": false,
+      "human_review_required": true,
+      "top_factors": [
+        {
+          "feature": "savings_to_monthly_obligation",
+          "delta_probability": -0.0005725567161291942
+        },
+        {
+          "feature": "essential_expense_to_income",
+          "delta_probability": 6.752347283848263e-05
+        },
+        {
+          "feature": "historical_income_variability",
+          "delta_probability": 6.317749900277197e-05
+        },
+        {
+          "feature": "credit_income",
+          "delta_probability": -1.012955047689551e-05
+        },
+        {
+          "feature": "annuity_income",
+          "delta_probability": -9.785898303913882e-06
+        }
+      ],
+      "disclaimer": "Synthetic simulation only; not validated for real Indian lending."
+    }
+  },
+  {
+    "input": {
+      "credit_income": 0.945957,
+      "annuity_income": 0.218096,
+      "credit_goods": 0.899534,
+      "existing_debt_to_income": 0.875819,
+      "total_foir": 0.587356,
+      "essential_expense_to_income": 0.369487,
+      "savings_to_monthly_obligation": 0.975481,
+      "net_disposable_margin_ratio": 0.043157,
+      "historical_income_variability": 0.3879,
+      "requested_tenure_years": 10.0,
+      "prior_credit_count": 6.0,
+      "active_credit_count": 6.0,
+      "max_overdue_days": 35.0,
+      "late_payment_ratio": 0.368,
+      "paid_installment_count": 125.0,
+      "bureau_delinquent_month_ratio": 0.282813,
+      "previous_refusal_ratio": 0.333333,
+      "pos_mean_days_past_due": null,
+      "card_mean_utilization": null,
+      "mean_payment_delay": 9.704
+    },
+    "output": {
+      "assessment_type": "borrower",
+      "model_name": "XGBoost",
+      "model_version": "V3",
+      "risk_score": 0.15913288529148217,
+      "risk_category": "LOW",
+      "review_flag": false,
+      "human_review_required": true,
+      "top_factors": [
+        {
+          "feature": "net_disposable_margin_ratio",
+          "delta_probability": 0.15067799225930123
+        },
+        {
+          "feature": "savings_to_monthly_obligation",
+          "delta_probability": 0.1297949602072566
+        },
+        {
+          "feature": "historical_income_variability",
+          "delta_probability": 0.0911034411248446
+        },
+        {
+          "feature": "total_foir",
+          "delta_probability": 0.07656639948703423
+        },
+        {
+          "feature": "credit_income",
+          "delta_probability": 0.01870465782613348
+        }
+      ],
+      "disclaimer": "Synthetic simulation only; not validated for real Indian lending."
+    }
+  }
+]

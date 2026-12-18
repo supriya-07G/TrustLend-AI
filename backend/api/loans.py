@@ -4,7 +4,7 @@ import uuid
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Response, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
@@ -120,16 +120,38 @@ def _to_loan_response(db: Session, row: LoanApplicationORM) -> LoanApplicationRe
         .order_by(RiskAssessmentORM.created_at.desc())
         .first()
     )
+    out_snap = risk_row.output_snapshot or {} if risk_row else {}
     risk_dict = (
         {
+            "assessment_id": risk_row.assessment_id,
+            "assessment_type": "borrower",
             "loan_id": row.loan_id,
             "risk_category": risk_row.risk_category,
             "risk_score": risk_row.risk_score,
+            "risk_probability": out_snap.get("risk_probability", risk_row.risk_score),
+            "risk_score_pct": out_snap.get(
+                "risk_score_pct",
+                round(float(risk_row.risk_score) * 100.0, 4)
+                if risk_row.risk_score is not None and float(risk_row.risk_score) <= 1.0
+                else risk_row.risk_score,
+            ),
             "model_name": risk_row.model_name,
             "model_version": risk_row.model_version,
+            "training_dataset": risk_row.training_dataset or ("SIHCR-V1" if risk_row.model_version == "V3" else "Home Credit Default Risk"),
+            "training_data_type": risk_row.training_data_type or ("synthetic_indian" if risk_row.model_version == "V3" else "historical"),
+            "prediction_target": risk_row.prediction_target or "Simulated >=90 DPD within 12 months",
+            "prediction_horizon": risk_row.prediction_horizon or "12 months",
+            "review_threshold": risk_row.review_threshold,
+            "review_flag": bool(risk_row.review_flag),
+            "human_review_required": bool(risk_row.human_review_required),
+            "calibrated": bool(risk_row.calibrated),
+            "explanation_method": risk_row.explanation_method or "baseline_replacement_sensitivity",
             "top_factors": risk_row.top_factors or [],
             "explanation": risk_row.explanation,
-            "disclaimer": "demo risk indication only",
+            "artifact_checksum": risk_row.artifact_checksum,
+            "assessment_timestamp": risk_row.created_at.isoformat(),
+            "disclaimer": risk_row.disclaimer or "Synthetic simulation only; not validated for real Indian lending.",
+            "is_genuine": risk_row.is_genuine,
         }
         if risk_row
         else None
@@ -321,6 +343,7 @@ def get_loan(
 @router.post("/loans/{loan_id}/risk-assessment")
 def assess_risk(
     loan_id: str,
+    features: Optional[dict[str, Any]] = Body(default=None),
     user: UserContext = Depends(require_roles(Role.BORROWER, Role.LENDER, Role.ADMIN)),
     db: Session = Depends(get_db),
     adapter: RiskInferenceAdapter = Depends(get_inference_adapter),
@@ -331,21 +354,23 @@ def assess_risk(
         raise HTTPException(status_code=404, detail="Loan not found")
     assert_loan_access(db, row, user)
 
-    features = {
+    merged_features = {
         "requested_amount": float(row.requested_amount),
         "tenure_months": row.tenure_months,
         "monthly_income": float(row.monthly_income),
         **(row.repayment_history or {}),
+        **(features or {}),
     }
 
     try:
-        result = adapter.predict_borrower(loan_id=loan_id, features=features)
+        result = adapter.predict_borrower(loan_id=loan_id, features=merged_features)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ModelUnavailableError as exc:
         pending = RiskAssessmentORM(
             loan_id=loan_id,
             subject_type="BORROWER",
+            subject_id=row.borrower_id,
             status="WAITING_FOR_MODEL",
             explanation=str(exc),
             is_genuine=False,
@@ -370,23 +395,52 @@ def assess_risk(
 
     chain_tx: Optional[str] = None
     if settings.chain_enabled and (row.document_ids or []):
+        # Never place raw borrower financial inputs on-chain; only assessment hash/version metadata
         c_res = chain.record_stage(
             loan_id,
             "assess",
             Decimal(0),
-            {"risk_category": result.risk_category.value, "risk_score": result.risk_score},
+            {
+                "assessment_id": result.assessment_id,
+                "model_name": result.model_name,
+                "model_version": result.model_version,
+                "artifact_checksum": result.artifact_checksum,
+                "risk_category": result.risk_category.value,
+                "risk_score": result.risk_score,
+            },
         )
         if c_res.success:
             chain_tx = c_res.transaction_hash
 
+    safe_input_snapshot = {
+        k: v for k, v in merged_features.items()
+        if isinstance(v, (int, float)) or v is None
+    }
+    output_snapshot = result.model_dump(mode="json")
+
     assessment = RiskAssessmentORM(
+        assessment_id=result.assessment_id,
         loan_id=loan_id,
         subject_type="BORROWER",
+        subject_id=row.borrower_id,
         status="COMPLETED",
         risk_category=result.risk_category.value,
         risk_score=result.risk_score,
         model_name=result.model_name,
         model_version=result.model_version,
+        training_dataset=result.training_dataset,
+        training_data_type=result.training_data_type,
+        prediction_target=result.prediction_target,
+        prediction_horizon=result.prediction_horizon,
+        review_threshold=result.review_threshold,
+        review_flag=result.review_flag,
+        human_review_required=result.human_review_required,
+        calibrated=result.calibrated,
+        explanation_method=result.explanation_method,
+        artifact_checksum=result.artifact_checksum,
+        disclaimer=result.disclaimer,
+        input_snapshot=safe_input_snapshot,
+        output_snapshot=output_snapshot,
         top_factors=[f.model_dump() for f in result.top_factors],
         explanation=result.explanation,
         is_genuine=result.is_genuine,
@@ -402,10 +456,17 @@ def assess_risk(
         loan_id=loan_id,
         event_type="RiskAssessed",
         actor_id=user.user_id,
-        payload={"risk_category": result.risk_category.value, "is_genuine": result.is_genuine},
+        payload={
+            "assessment_id": result.assessment_id,
+            "model_name": result.model_name,
+            "model_version": result.model_version,
+            "artifact_checksum": result.artifact_checksum,
+            "risk_category": result.risk_category.value,
+            "is_genuine": result.is_genuine,
+        },
         chain_tx_hash=chain_tx,
     )
-    return result.model_dump()
+    return output_snapshot
 
 
 @router.post("/loans/{loan_id}/lender-risk-assessment")
@@ -428,6 +489,7 @@ def assess_lender_advisory_risk(
         pending = RiskAssessmentORM(
             loan_id=loan_id,
             subject_type="LENDER",
+            subject_id=row.issuing_institution_id,
             status="WAITING_FOR_MODEL",
             explanation=str(exc),
             is_genuine=False,
@@ -445,22 +507,40 @@ def assess_lender_advisory_risk(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    safe_input = {k: v for k, v in features.items() if isinstance(v, (int, float)) or v is None}
+    out_snap = result.model_dump(mode="json")
+
     db.add(
         RiskAssessmentORM(
+            assessment_id=result.assessment_id,
             loan_id=loan_id,
             subject_type="LENDER",
+            subject_id=row.issuing_institution_id,
             status="COMPLETED",
             risk_category=result.risk_category.value,
             risk_score=result.risk_score,
             model_name=result.model_name,
             model_version=result.model_version,
+            training_dataset=result.training_dataset,
+            training_data_type=result.training_data_type,
+            prediction_target=result.prediction_target,
+            prediction_horizon=result.prediction_horizon,
+            review_threshold=result.review_threshold,
+            review_flag=result.review_flag,
+            human_review_required=result.human_review_required,
+            calibrated=result.calibrated,
+            explanation_method=result.explanation_method,
+            artifact_checksum=result.artifact_checksum,
+            disclaimer=result.disclaimer,
+            input_snapshot=safe_input,
+            output_snapshot=out_snap,
             top_factors=[f.model_dump() for f in result.top_factors],
             explanation=result.explanation,
             is_genuine=result.is_genuine,
         )
     )
     db.commit()
-    return {**result.model_dump(), "advisory_only": True}
+    return {**out_snap, "advisory_only": True}
 
 
 @router.post("/loans/{loan_id}/documents/upload", response_model=DocumentReference)
@@ -1614,11 +1694,29 @@ def get_trust_passport(
         },
         "borrower_risk": (
             {
+                "assessment_id": borrower_risk.assessment_id,
+                "assessment_type": "borrower",
                 "status": borrower_risk.status,
                 "risk_category": borrower_risk.risk_category,
                 "risk_score": borrower_risk.risk_score,
+                "risk_probability": (borrower_risk.output_snapshot or {}).get("risk_probability", borrower_risk.risk_score),
+                "risk_score_pct": (borrower_risk.output_snapshot or {}).get(
+                    "risk_score_pct",
+                    round(float(borrower_risk.risk_score) * 100.0, 4)
+                    if borrower_risk.risk_score is not None and float(borrower_risk.risk_score) <= 1.0
+                    else borrower_risk.risk_score,
+                ),
                 "model_name": borrower_risk.model_name,
                 "model_version": borrower_risk.model_version,
+                "training_dataset": borrower_risk.training_dataset or ("SIHCR-V1" if borrower_risk.model_version == "V3" else "Home Credit Default Risk"),
+                "training_data_type": borrower_risk.training_data_type or ("synthetic_indian" if borrower_risk.model_version == "V3" else "historical"),
+                "prediction_target": borrower_risk.prediction_target or "Simulated >=90 DPD within 12 months",
+                "top_factors": borrower_risk.top_factors or [],
+                "explanation_method": borrower_risk.explanation_method or "baseline_replacement_sensitivity",
+                "human_review_required": bool(borrower_risk.human_review_required),
+                "review_flag": bool(borrower_risk.review_flag),
+                "integrity_reference": borrower_risk.artifact_checksum,
+                "disclaimer": borrower_risk.disclaimer or "Synthetic simulation only; not validated for real Indian lending.",
                 "is_genuine": borrower_risk.is_genuine,
                 "timestamp": borrower_risk.created_at.isoformat(),
             }
@@ -1627,9 +1725,29 @@ def get_trust_passport(
         ),
         "lender_advisory_risk": (
             {
+                "assessment_id": lender_risk.assessment_id,
+                "assessment_type": "lender",
                 "status": lender_risk.status,
                 "risk_category": lender_risk.risk_category,
                 "risk_score": lender_risk.risk_score,
+                "risk_probability": (lender_risk.output_snapshot or {}).get("risk_probability", lender_risk.risk_score),
+                "risk_score_pct": (lender_risk.output_snapshot or {}).get(
+                    "risk_score_pct",
+                    round(float(lender_risk.risk_score) * 100.0, 4)
+                    if lender_risk.risk_score is not None and float(lender_risk.risk_score) <= 1.0
+                    else lender_risk.risk_score,
+                ),
+                "model_name": lender_risk.model_name,
+                "model_version": lender_risk.model_version,
+                "training_dataset": lender_risk.training_dataset or ("SIFIR-V1" if lender_risk.model_version == "V3" else "FDIC Historical Bank Failures"),
+                "training_data_type": lender_risk.training_data_type or ("synthetic_indian" if lender_risk.model_version == "V3" else "historical"),
+                "prediction_target": lender_risk.prediction_target or "Simulated institutional distress within 4 quarters",
+                "top_factors": lender_risk.top_factors or [],
+                "explanation_method": lender_risk.explanation_method or "baseline_replacement_sensitivity",
+                "human_review_required": bool(lender_risk.human_review_required),
+                "review_flag": bool(lender_risk.review_flag),
+                "integrity_reference": lender_risk.artifact_checksum,
+                "disclaimer": lender_risk.disclaimer or "Synthetic simulation only; not validated for real Indian lending.",
                 "advisory_only": True,
                 "is_genuine": lender_risk.is_genuine,
                 "timestamp": lender_risk.created_at.isoformat(),
@@ -1637,6 +1755,11 @@ def get_trust_passport(
             if lender_risk
             else None
         ),
+        "model_limitations": [
+            "Synthetic simulation only; not validated for real Indian lending.",
+            "ML outputs are advisory risk indicators and require human review; they never auto-approve or auto-reject loans.",
+            "Lender institutional engine (Logistic Regression V3 on SIFIR-V1) has low precision (~2.55%) and reduced stress discrimination (0.631 AUC).",
+        ],
         "documents": [
             {
                 "document_id": d.document_id,

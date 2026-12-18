@@ -1,0 +1,7 @@
+{
+  "python": "3.13.18 (main, Oct 26 2026, 15:28:15) [GCC 13.3.0]",
+  "model": "XGBoost",
+  "version": "2.0",
+  "sha256": "11f657e0cf63d8ee52cf919af0bb71fead87242176638fe2659334e0a0af2f55",
+  "limitations": "Demo only; not India validated. Borrower uses native Home Credit units."
+}

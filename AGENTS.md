@@ -7,7 +7,7 @@
 - **Backend**: Python 3.12+, FastAPI, Pydantic v2, SQLAlchemy 2.0
 - **Database & Auth**: Supabase PostgreSQL, Supabase Auth (JWT), Row Level Security (RLS), versioned SQL migrations (`supabase/migrations/`)
 - **Event-Driven**: PostgreSQL transactional outbox + `FOR UPDATE SKIP LOCKED` persistent job queues + Python background worker (SNS/SQS-inspired patterns; **NO AWS / NO boto3**)
-- **ML Inference**: Joblib / Scikit-learn-compatible dual-model loader (`models/borrower/borrower_risk_model.pkl`, `models/lender/lender_risk_model.pkl`) — missing-model-safe
+- **ML Inference**: Versioned dual-model loader (`BORROWER_MODEL_VERSION=V3` -> XGBoost on `SIHCR-V1`; `LENDER_MODEL_VERSION=V3` -> Logistic Regression on `SIFIR-V1` via `backend/ml/artifacts/v3/` with archived V2 rollback in `backend/ml/artifacts/v2/`) — SHA-256 verified, missing-model-safe. See also `docs/v3/`.
 - **Deployment**: Railway (web + worker) + Docker / Docker Compose
 - **Testing**: Pytest + FastAPI TestClient
 
