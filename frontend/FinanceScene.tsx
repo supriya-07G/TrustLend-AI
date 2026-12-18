@@ -1,3 +1,4 @@
+import TouchArt from "./TouchArt";
 import { useState, useEffect } from "react";
 import {
   Landmark,
@@ -146,23 +147,7 @@ export default function FinanceScene({ role, loans }) {
             ))}
           </div>
         </div>
-        <div className="curtain" aria-hidden="true">
-          <svg viewBox="0 0 768 512">
-            <text
-              x="384"
-              y="294"
-              textAnchor="middle"
-              textLength="700"
-              lengthAdjust="spacingAndGlyphs"
-            >
-              {(role || "TrustLend").toUpperCase()}
-            </text>
-          </svg>
-          <div className="ribbon">
-            TRUSTLEND AI　 ✦　 TRUSTLEND AI　 ✦　 TRUSTLEND AI　 ✦　 TRUSTLEND
-            AI
-          </div>
-        </div>
+        <TouchArt lender={role === "lender"} paused={paused} />
         {role && (
           <div className="readout">
             <Icon />

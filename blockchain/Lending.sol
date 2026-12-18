@@ -16,6 +16,7 @@ contract Lending {
     event Recorded(bytes32 indexed id, address indexed actor, Stage stage, uint balance, bytes32 proof);
 
     function applyFor(bytes32 id, uint amount, bytes32 proof) external {
+        require(proof != 0, "missing reference");
         require(msg.sender != lender && amount > 0 && loans[id].stage == Stage.None, "invalid application");
         loans[id] = Loan(msg.sender, amount, Stage.Submitted, 0, 0);
         emit Recorded(id,msg.sender,Stage.Submitted,amount,proof);
@@ -50,6 +51,7 @@ contract Lending {
         Loan storage l = loans[id];
         require(msg.sender == l.borrower && l.stage == Stage.Active,"inactive");
         require(amount > 0 && amount <= l.balance,"invalid payment");
+        require(proof != 0, "missing reference");
         l.balance -= amount;
         if (l.balance == 0) l.stage = Stage.Closed;
         emit Recorded(id,msg.sender,l.stage,l.balance,proof);
