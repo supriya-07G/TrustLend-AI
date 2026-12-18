@@ -119,7 +119,6 @@ fieldset {
   margin: 0;
   padding: 0;
   min-width: 0;
-  animation: enter 0.45s both;
 }
 .hero {
   position: relative;
@@ -363,4 +362,17 @@ progress {
     animation: none !important;
     transition: none !important;
   }
+}
+
+.simulation {
+  margin: 0 0 16px;
+  padding: 10px 16px;
+  border-radius: 12px;
+  color: #18554e;
+  background: #def2ea;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.simulation b {
+  margin-right: 8px;
 }

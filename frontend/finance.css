@@ -388,4 +388,24 @@ button:focus-visible {
   }
 }
 
-.lender .scene { display: none; }
+.lender .scene {
+  display: none;
+}
+
+.visual.lender {
+  background: #020503;
+}
+@media (min-width: 861px) {
+  .visual.lender {
+    aspect-ratio: 1.94;
+    min-height: 520px;
+  }
+  .visual.lender canvas {
+    top: -6% !important;
+  }
+}
+@media (max-width: 860px) {
+  .visual.lender canvas {
+    top: 10% !important;
+  }
+}
