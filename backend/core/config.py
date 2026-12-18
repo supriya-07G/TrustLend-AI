@@ -32,7 +32,7 @@ class Settings:
     cors_origins: list[str] = field(
         default_factory=lambda: [
             o.strip()
-            for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+            for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
             if o.strip()
         ]
     )
@@ -54,6 +54,11 @@ class Settings:
         "LENDER_MODEL_PATH", "models/lender/portable_model.json"
     )
     model_manifest_path: str = os.getenv("MODEL_MANIFEST_PATH", "models/manifest.json")
+
+    # P3 Blockchain & IPFS Integrations
+    chain_enabled: bool = os.getenv("CHAIN_ENABLED", "false").lower() == "true"
+    chain_rpc_url: str = os.getenv("CHAIN_RPC_URL", "http://127.0.0.1:8545")
+    ipfs_enabled: bool = os.getenv("IPFS_ENABLED", "true").lower() == "true"
 
     # Security & Operational Limits
     max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))

@@ -1,4 +1,4 @@
-"""Authentication (Supabase ES256 JWKS / HS256 JWT + test-only demo tokens) and RBAC/ABAC."""
+"""Authentication (Supabase ES256 JWKS / HS256 JWT + P3 Ed25519 identity + demo tokens)."""
 
 import json
 from typing import Any, Optional
@@ -8,6 +8,7 @@ from fastapi import Depends, Header, HTTPException, status
 
 from backend.core.config import settings
 from backend.core.schemas import InstitutionRole, Role, UserContext
+from backend.identity_proof.demo import verify as verify_ed25519_demo
 
 DEMO_USERS: dict[str, UserContext] = {
     "demo-borrower-token": UserContext(user_id="borrower_001", role=Role.BORROWER),
@@ -127,7 +128,7 @@ def verify_supabase_jwt(token: str) -> UserContext:
 def get_current_user(
     authorization: Optional[str] = Header(default=None),
 ) -> UserContext:
-    """Resolve authenticated user from Bearer token (Supabase JWT or test-only demo token)."""
+    """Resolve authenticated user from Supabase JWT, P3 Ed25519 credential, or demo token."""
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -135,8 +136,26 @@ def get_current_user(
         )
     token = authorization.removeprefix("Bearer ").strip()
 
-    if settings.allow_demo_auth and token in DEMO_USERS:
-        return DEMO_USERS[token]
+    if settings.allow_demo_auth:
+        if token in DEMO_USERS:
+            return DEMO_USERS[token]
+        if "." not in token:
+            # Verify P3 Ed25519 signed credential
+            try:
+                claims = verify_ed25519_demo(token)
+                role = Role(claims["role"])
+                inst_id = "bank_issuing" if role == Role.LENDER else None
+                return UserContext(
+                    user_id=claims["sub"],
+                    role=role,
+                    institution_id=inst_id,
+                    verified_identity=True,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid or expired signed identity credential",
+                ) from exc
 
     return verify_supabase_jwt(token)
 

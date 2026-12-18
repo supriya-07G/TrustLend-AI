@@ -96,12 +96,19 @@ class LoanApplicationResponse(BaseModel):
     tenure_months: int
     monthly_income: Decimal
     repayment_history: dict[str, Any]
+    purpose: str = "working_capital"
     document_ids: list[str] = Field(default_factory=list)
     document_cids: list[str] = Field(default_factory=list)
     status: LoanStatus
     internal_state: InternalWorkflowState
+    stage: str = "SUBMITTED"
     outstanding_balance: Decimal = Decimal("0.00")
+    balance: Decimal = Decimal("0.00")
     decision_reason: Optional[str] = None
+    reason: Optional[str] = None
+    risk: Optional[dict[str, Any]] = None
+    documents: list[dict[str, Any]] = Field(default_factory=list)
+    events: list[dict[str, Any]] = Field(default_factory=list)
     workflow_version: int = 1
     created_at: datetime
 

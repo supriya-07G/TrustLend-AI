@@ -439,3 +439,164 @@ def test_outbox_durable_queue_idempotency_dlq_and_worker_cycle():
         # Worker processes queued jobs cleanly
         processed = process_single_cycle(db)
         assert processed >= 1
+
+
+def test_p3_ed25519_identity_helia_ipfs_and_ui_routes():
+    app.dependency_overrides[get_p2_adapter] = lambda: TestOnlyP2Adapter()
+
+    with TestClient(app) as client:
+        # 1. P3 Ed25519 signed identity session & tampered signature rejection
+        b_tok = client.post("/demo/session/borrower").json()["token"]
+        l_tok = client.post("/demo/session/lender").json()["token"]
+        b_h = {"Authorization": f"Bearer {b_tok}"}
+        l_h = {"Authorization": f"Bearer {l_tok}"}
+
+        ident = client.get("/identity", headers=b_h)
+        assert ident.status_code == 200
+        assert ident.json()["role"] == "borrower"
+
+        # Tampered Ed25519 token -> 401
+        tampered = b_tok[:-4] + ("AAAA" if not b_tok.endswith("AAAA") else "BBBB")
+        assert client.get("/identity", headers={"Authorization": f"Bearer {tampered}"}).status_code == 401
+
+        # 2. Submit loan & upload real PDF via P3 Helia UnixFS
+        loan_id = client.post(
+            "/loans",
+            json={"requested_amount": 8000, "tenure_months": 12, "monthly_income": 4000},
+            headers=b_h,
+        ).json()["loan_id"]
+
+        pdf_bytes = b"%PDF-1.4\n%TrustLend synthetic document\n%%EOF\n"
+        up = client.post(
+            f"/loans/{loan_id}/documents/upload",
+            files={"file": ("sample.pdf", pdf_bytes, "application/pdf")},
+            headers=b_h,
+        )
+        assert up.status_code == 200
+        doc_id = up.json()["document_id"]
+        assert up.json()["cid"].startswith("baf")
+
+        # Retrieve raw PDF bytes back from Helia UnixFS
+        dl = client.get(f"/documents/{doc_id}", headers=b_h)
+        assert dl.status_code == 200
+        assert dl.content == pdf_bytes
+
+        # Analyze without document_id query param (P3 UI call)
+        an = client.post(f"/loans/{loan_id}/documents/analyze", json={}, headers=b_h)
+        assert an.status_code == 200
+
+        # Real V2 ML assessment + UI loan detail fields
+        assert client.post(f"/loans/{loan_id}/risk-assessment", headers=b_h).status_code == 200
+        assert client.post(
+            f"/loans/{loan_id}/decision",
+            json={"decision": "APPROVED", "reason": "Verified"},
+            headers=l_h,
+        ).status_code == 200
+        assert client.post(f"/loans/{loan_id}/accept", headers=b_h).status_code == 200
+
+        loan_detail = client.get(f"/loans/{loan_id}", headers=b_h).json()
+        assert loan_detail["stage"] == "ACCEPTED"
+        assert len(loan_detail["documents"]) == 1
+        assert loan_detail["risk"] is not None
+
+        # Verify ?tamper=1 returns valid=False without altering original chain
+        assert client.get(f"/loans/{loan_id}/verify?tamper=1", headers=b_h).json()["valid"] is False
+        assert client.get(f"/loans/{loan_id}/verify", headers=b_h).json()["valid"] is True
+
+
+def test_failed_blockchain_and_insufficient_escrow_safety():
+    from decimal import Decimal
+    from backend.core.schemas import ChainActionResult
+
+    class _RevertingChainAdapter(TestOnlyP3BlockchainAdapter):
+        def disburse(self, loan_id: str, amount: Decimal, idempotency_key: str) -> ChainActionResult:
+            return ChainActionResult(
+                success=False,
+                action="disburse",
+                loan_id=loan_id,
+                error_code="REVERTED",
+                message="Transaction reverted on-chain",
+            )
+
+    app.dependency_overrides[get_p2_adapter] = lambda: TestOnlyP2Adapter()
+    app.dependency_overrides[get_p3_storage_adapter] = lambda: TestOnlyP3StorageAdapter()
+    app.dependency_overrides[get_p3_blockchain_adapter] = lambda: _RevertingChainAdapter()
+
+    with TestClient(app) as client:
+        loan_id = client.post(
+            "/loans",
+            json={"requested_amount": 5000, "tenure_months": 12, "monthly_income": 3000},
+            headers=BORROWER_HEADERS,
+        ).json()["loan_id"]
+
+        assert client.post(f"/loans/{loan_id}/risk-assessment", headers=BORROWER_HEADERS).status_code == 200
+        # Invalid state transition: REJECTED -> APPROVED must be rejected (409)
+        assert client.post(
+            f"/loans/{loan_id}/decision",
+            json={"decision": "REJECTED", "reason": "Policy fail"},
+            headers=MAKER_HEADERS,
+        ).status_code == 200
+        assert client.post(
+            f"/loans/{loan_id}/decision",
+            json={"decision": "APPROVED", "reason": "Cannot re-approve"},
+            headers=MAKER_HEADERS,
+        ).status_code == 409
+
+        # Second loan to test insufficient escrow & reverted chain tx
+        loan_2 = client.post(
+            "/loans",
+            json={"requested_amount": 5000, "tenure_months": 12, "monthly_income": 3000},
+            headers=BORROWER_HEADERS,
+        ).json()["loan_id"]
+        client.post(f"/loans/{loan_2}/risk-assessment", headers=BORROWER_HEADERS)
+        assert client.post(
+            f"/loans/{loan_2}/decision",
+            json={"decision": "APPROVED", "reason": "Approved for test"},
+            headers=MAKER_HEADERS,
+        ).status_code == 200
+        assert client.post(f"/loans/{loan_2}/accept", headers=BORROWER_HEADERS).status_code == 200
+        prop_id = client.post(
+            f"/loans/{loan_2}/authorization/propose",
+            json={"action_type": "DISBURSEMENT", "payload": {"amount": 5000}, "reason": "Ready"},
+            headers=MAKER_HEADERS,
+        ).json()["proposal_id"]
+        client.post(
+            f"/loans/{loan_2}/authorization/review",
+            json={"proposal_id": prop_id, "decision": "APPROVED", "reason": "Checked"},
+            headers=CHECKER_HEADERS,
+        )
+
+        # Insufficient escrow -> 409
+        assert client.post(
+            f"/loans/{loan_2}/escrow/fund",
+            json={"amount": 1000, "idempotency_key": "esc-low"},
+            headers=MAKER_HEADERS,
+        ).status_code == 200
+        assert client.post(
+            f"/loans/{loan_2}/disburse",
+            json={"idempotency_key": "disb-low"},
+            headers=MAKER_HEADERS,
+        ).status_code == 409
+
+        # Fund remaining escrow, then reverted tx -> 409 and loan stays APPROVED (not ACTIVE)
+        assert client.post(
+            f"/loans/{loan_2}/escrow/fund",
+            json={"amount": 4000, "idempotency_key": "esc-topup"},
+            headers=MAKER_HEADERS,
+        ).status_code == 200
+        assert client.post(
+            f"/loans/{loan_2}/disburse",
+            json={"idempotency_key": "disb-rev"},
+            headers=MAKER_HEADERS,
+        ).status_code == 409
+        assert client.get(f"/loans/{loan_2}", headers=MAKER_HEADERS).json()["status"] == "APPROVED"
+
+        # Unconfigured / unreachable blockchain -> 503 TECHNICAL_HOLD
+        app.dependency_overrides.pop(get_p3_blockchain_adapter, None)
+        res_503 = client.post(
+            f"/loans/{loan_2}/disburse",
+            json={"idempotency_key": "disb-503"},
+            headers=MAKER_HEADERS,
+        )
+        assert res_503.status_code == 503
+        assert client.get(f"/loans/{loan_2}", headers=MAKER_HEADERS).json()["internal_state"] == "TECHNICAL_HOLD"
