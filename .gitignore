@@ -36,4 +36,6 @@ Thumbs.db
 *.csv
 *.parquet
 *.zip
+*.db
+*.sqlite
 !sample_documents/**
