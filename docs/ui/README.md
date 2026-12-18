@@ -1,5 +1,7 @@
 # TrustLend AI · Member 3 demo
 
+> The React UI now targets the main backend (`backend.main`) and no longer uses in-memory fixtures. See `frontend/README.md` for the current run steps. The notes below describe the original P3 harness (`backend.chain.demo`).
+
 Use Node 24, npm and Python 3.12. From the repository root in a virtual environment run
 
     pip install -r backend/chain/requirements.txt
@@ -20,7 +22,7 @@ Without VITE_API_URL the UI uses in-memory browser fixtures and never contacts t
 
 ## Verification
 
-Run npm --prefix blockchain test against the running chain for independent deployment and state tests. See ../contract-tests/run.txt. Run npm --prefix frontend run build for type checking and bundling. For the browser test install playwright and reportlab with pip, run playwright install chromium and execute smoke.py from a fresh temporary directory with the three services running. Set TRUSTLEND_URL if Vite is on a different port. It creates sample.pdf, desktop.png and phone.png there.
+Run npm --prefix blockchain test against the running chain for independent deployment and state tests. See ../contract-tests/run.txt. Run npm --prefix frontend run build for type checking and bundling.
 
 ## Handoff and limits
 

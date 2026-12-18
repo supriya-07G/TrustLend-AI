@@ -1,15 +1,17 @@
 """Complete Loan Lifecycle, Maker-Checker, Negotiation, Escrow, Documents, and Audit API."""
 
-import hashlib
 import uuid
 from decimal import Decimal
-from typing import Any
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+from pathlib import Path
+from typing import Any, Optional
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from backend.api.ml import get_inference_adapter
 from backend.auth.dependencies import get_current_user, require_roles
+from backend.auth.stepup import require_step_up
 from backend.core.config import settings
 from backend.core.logging import correlation_id_ctx
 from backend.core.schemas import (
@@ -21,6 +23,7 @@ from backend.core.schemas import (
     DecisionRequest,
     DisburseRequest,
     DisputeCreateRequest,
+    DisputeResolveRequest,
     DocumentIntelligenceResponse,
     DocumentReference,
     EscrowFundRequest,
@@ -52,17 +55,21 @@ from backend.db.models import (
     RiskAssessmentORM,
 )
 from backend.events.bus import publish_to_outbox
+from backend.identity_proof.demo import issue as issue_ed25519_demo
 from backend.integrations.adapters import (
     BlockchainAdapter,
     DocumentIntelligenceAdapter,
+    HardhatLendingBlockchainAdapter,
+    HeliaUnixFSStorageAdapter,
     IntegrationUnavailableError,
+    RealP2DocumentIntelligenceAdapter,
     StorageAdapter,
-    UnconfiguredP2Adapter,
     UnconfiguredP3BlockchainAdapter,
     UnconfiguredP3StorageAdapter,
 )
 from backend.ml.predictor import ModelUnavailableError, RiskInferenceAdapter
-from backend.services.audit import record_audit_event, verify_audit_chain
+from backend.ocr.extractor import DocumentInputError, MAX_DOCUMENT_BYTES
+from backend.services.audit import record_audit_event, simulate_tamper, verify_audit_chain
 from backend.services.lending import (
     assert_disbursement_ready,
     assert_loan_access,
@@ -77,18 +84,92 @@ router = APIRouter(tags=["loans"])
 
 
 def get_p2_adapter() -> DocumentIntelligenceAdapter:
-    return UnconfiguredP2Adapter()
+    return RealP2DocumentIntelligenceAdapter()
 
 
 def get_p3_storage_adapter() -> StorageAdapter:
+    storage_nm = Path(__file__).resolve().parents[1] / "storage" / "node_modules"
+    if settings.ipfs_enabled and storage_nm.exists():
+        return HeliaUnixFSStorageAdapter()
     return UnconfiguredP3StorageAdapter()
 
 
 def get_p3_blockchain_adapter() -> BlockchainAdapter:
+    if settings.chain_enabled:
+        return HardhatLendingBlockchainAdapter()
     return UnconfiguredP3BlockchainAdapter()
 
 
-def _to_loan_response(row: LoanApplicationORM) -> LoanApplicationResponse:
+def _compute_ui_stage(row: LoanApplicationORM) -> str:
+    if row.internal_state == InternalWorkflowState.AGREEMENT_ACCEPTED.value:
+        return "ACCEPTED"
+    if row.internal_state == InternalWorkflowState.ESCROW_FUNDED.value:
+        return "FUNDED"
+    return row.status
+
+
+def _to_loan_response(db: Session, row: LoanApplicationORM) -> LoanApplicationResponse:
+    risk_row = (
+        db.query(RiskAssessmentORM)
+        .filter(
+            RiskAssessmentORM.loan_id == row.loan_id,
+            RiskAssessmentORM.subject_type == "BORROWER",
+            RiskAssessmentORM.status == "COMPLETED",
+            RiskAssessmentORM.is_genuine.is_(True),
+        )
+        .order_by(RiskAssessmentORM.created_at.desc())
+        .first()
+    )
+    risk_dict = (
+        {
+            "loan_id": row.loan_id,
+            "risk_category": risk_row.risk_category,
+            "risk_score": risk_row.risk_score,
+            "model_name": risk_row.model_name,
+            "model_version": risk_row.model_version,
+            "top_factors": risk_row.top_factors or [],
+            "explanation": risk_row.explanation,
+            "disclaimer": "demo risk indication only",
+        }
+        if risk_row
+        else None
+    )
+
+    doc_rows = db.query(DocumentRecordORM).filter(DocumentRecordORM.loan_id == row.loan_id).all()
+    docs = [
+        {
+            "document_id": d.document_id,
+            "filename": d.filename,
+            "cid": d.cid,
+            "content_hash": d.content_hash,
+            "analysis_status": (d.analysis_json or {}).get("validation_status"),
+        }
+        for d in doc_rows
+    ]
+
+    ev_rows = (
+        db.query(AuditEventORM)
+        .filter(AuditEventORM.loan_id == row.loan_id)
+        .order_by(AuditEventORM.timestamp.asc())
+        .all()
+    )
+    events = [
+        {
+            "event_id": e.event_id,
+            "event_type": e.event_type,
+            "actor_id": e.actor_id,
+            "timestamp": e.timestamp.isoformat(),
+            "chain_tx_hash": e.chain_tx_hash or "",
+        }
+        for e in ev_rows
+    ]
+
+    balance = (
+        Decimal(row.outstanding_balance)
+        if row.status in (LoanStatus.ACTIVE.value, LoanStatus.CLOSED.value)
+        else Decimal(row.requested_amount)
+    )
+
     return LoanApplicationResponse(
         loan_id=row.loan_id,
         borrower_id=row.borrower_id,
@@ -97,15 +178,47 @@ def _to_loan_response(row: LoanApplicationORM) -> LoanApplicationResponse:
         tenure_months=row.tenure_months,
         monthly_income=Decimal(row.monthly_income),
         repayment_history=row.repayment_history,
+        purpose=row.purpose,
         document_ids=row.document_ids or [],
         document_cids=row.document_cids or [],
         status=LoanStatus(row.status),
         internal_state=InternalWorkflowState(row.internal_state),
+        stage=_compute_ui_stage(row),
         outstanding_balance=Decimal(row.outstanding_balance),
+        balance=balance,
         decision_reason=row.decision_reason,
+        reason=row.decision_reason,
+        risk=risk_dict,
+        documents=docs,
+        events=events,
         workflow_version=row.workflow_version,
         created_at=row.created_at,
     )
+
+
+@router.post("/demo/session/{role_name}")
+def create_demo_session(role_name: str) -> dict[str, str]:
+    """Issue a signed P3 Ed25519 identity credential for demo UI flows."""
+    if not settings.allow_demo_auth or not settings.allow_demo_tokens:
+        raise HTTPException(status_code=403, detail="Demo sessions are disabled")
+    try:
+        role = Role(role_name.lower())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="Unknown role") from exc
+
+    subject = "borrower_001" if role == Role.BORROWER else f"demo-{role.value}"
+    return {"token": issue_ed25519_demo(subject, role.value)}
+
+
+@router.get("/identity")
+def get_identity(user: UserContext = Depends(get_current_user)) -> dict[str, Any]:
+    return {
+        "sub": user.user_id,
+        "user_id": user.user_id,
+        "role": user.role.value,
+        "institution_id": user.institution_id,
+        "verified_identity": user.verified_identity,
+    }
 
 
 @router.get("/users/me", response_model=UserContext)
@@ -118,8 +231,21 @@ def create_loan(
     payload: LoanApplicationCreate,
     user: UserContext = Depends(require_roles(Role.BORROWER)),
     db: Session = Depends(get_db),
+    chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> LoanApplicationResponse:
     loan_id = f"loan_{uuid.uuid4().hex[:10]}"
+    chain_tx: Optional[str] = None
+    if settings.chain_enabled:
+        res = chain.record_stage(
+            loan_id,
+            "apply",
+            payload.requested_amount,
+            {"borrower": user.user_id, "amount": str(payload.requested_amount)},
+        )
+        if not res.success:
+            raise HTTPException(status_code=409, detail=res.message)
+        chain_tx = res.transaction_hash
+
     row = LoanApplicationORM(
         loan_id=loan_id,
         borrower_id=user.user_id,
@@ -151,8 +277,9 @@ def create_loan(
         event_type="LoanSubmitted",
         actor_id=user.user_id,
         payload={"requested_amount": str(payload.requested_amount), "tenure_months": payload.tenure_months},
+        chain_tx_hash=chain_tx,
     )
-    return _to_loan_response(row)
+    return _to_loan_response(db, row)
 
 
 @router.get("/loans", response_model=list[LoanApplicationResponse])
@@ -175,7 +302,7 @@ def list_loans(
             | (LoanApplicationORM.loan_id.in_(part_ids))
         )
     rows = query.order_by(LoanApplicationORM.created_at.desc()).all()
-    return [_to_loan_response(r) for r in rows]
+    return [_to_loan_response(db, r) for r in rows]
 
 
 @router.get("/loans/{loan_id}", response_model=LoanApplicationResponse)
@@ -188,7 +315,7 @@ def get_loan(
     if not row:
         raise HTTPException(status_code=404, detail="Loan not found")
     assert_loan_access(db, row, user)
-    return _to_loan_response(row)
+    return _to_loan_response(db, row)
 
 
 @router.post("/loans/{loan_id}/risk-assessment")
@@ -197,6 +324,7 @@ def assess_risk(
     user: UserContext = Depends(require_roles(Role.BORROWER, Role.LENDER, Role.ADMIN)),
     db: Session = Depends(get_db),
     adapter: RiskInferenceAdapter = Depends(get_inference_adapter),
+    chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> dict[str, Any]:
     row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
     if not row:
@@ -215,7 +343,6 @@ def assess_risk(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ModelUnavailableError as exc:
-        # Missing-model-safe: persist WAITING_FOR_MODEL, never fabricate scores
         pending = RiskAssessmentORM(
             loan_id=loan_id,
             subject_type="BORROWER",
@@ -241,6 +368,17 @@ def assess_risk(
             "message": str(exc),
         }
 
+    chain_tx: Optional[str] = None
+    if settings.chain_enabled and (row.document_ids or []):
+        c_res = chain.record_stage(
+            loan_id,
+            "assess",
+            Decimal(0),
+            {"risk_category": result.risk_category.value, "risk_score": result.risk_score},
+        )
+        if c_res.success:
+            chain_tx = c_res.transaction_hash
+
     assessment = RiskAssessmentORM(
         loan_id=loan_id,
         subject_type="BORROWER",
@@ -265,6 +403,7 @@ def assess_risk(
         event_type="RiskAssessed",
         actor_id=user.user_id,
         payload={"risk_category": result.risk_category.value, "is_genuine": result.is_genuine},
+        chain_tx_hash=chain_tx,
     )
     return result.model_dump()
 
@@ -332,17 +471,42 @@ async def upload_document(
     user: UserContext = Depends(require_roles(Role.BORROWER, Role.LENDER)),
     db: Session = Depends(get_db),
     storage: StorageAdapter = Depends(get_p3_storage_adapter),
+    p2: DocumentIntelligenceAdapter = Depends(get_p2_adapter),
+    chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> DocumentReference:
     row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Loan not found")
     assert_loan_access(db, row, user)
 
-    content = await file.read()
-    if len(content) > settings.max_upload_bytes:
-        raise HTTPException(status_code=413, detail="Uploaded file exceeds size limit")
+    content = await file.read(MAX_DOCUMENT_BYTES + 1)
+    if len(content) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(status_code=422, detail="Documents must be 5 MB or smaller.")
 
     doc_id = f"doc_{uuid.uuid4().hex[:10]}"
+    expected = {
+        "monthly_income": float(row.monthly_income),
+        "requested_amount": float(row.requested_amount),
+        "tenure_months": row.tenure_months,
+    }
+    try:
+        analysis = await run_in_threadpool(
+            p2.analyze_bytes,
+            content=content,
+            filename=file.filename or "document.pdf",
+            content_type=file.content_type,
+            loan_id=loan_id,
+            document_id=doc_id,
+            document_type=document_type,
+            expected_fields=expected,
+        )
+    except DocumentInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except IntegrationUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     try:
         ref = storage.upload(
             loan_id=loan_id,
@@ -352,10 +516,20 @@ async def upload_document(
             content=content,
             uploaded_by=user.user_id,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except IntegrationUnavailableError as exc:
         row.internal_state = InternalWorkflowState.TECHNICAL_HOLD.value
         db.commit()
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    chain_tx: Optional[str] = None
+    if settings.chain_enabled:
+        c_res = chain.record_stage(
+            loan_id, "upload", Decimal(0), {"cid": ref.cid, "content_hash": ref.content_hash}
+        )
+        if c_res.success:
+            chain_tx = c_res.transaction_hash
 
     doc = DocumentRecordORM(
         document_id=ref.document_id,
@@ -365,6 +539,7 @@ async def upload_document(
         content_hash=ref.content_hash,
         filename=ref.filename,
         uploaded_by=user.user_id,
+        analysis_json=analysis.model_dump(mode="json"),
     )
     db.add(doc)
     row.document_ids = (row.document_ids or []) + [ref.document_id]
@@ -383,13 +558,45 @@ async def upload_document(
         loan_id=loan_id,
         event_type="DocumentUploaded",
         actor_id=user.user_id,
-        payload={"document_id": ref.document_id, "cid": ref.cid, "content_hash": ref.content_hash},
+        payload={
+            "document_id": ref.document_id,
+            "cid": ref.cid,
+            "content_hash": ref.content_hash,
+            "validation_status": analysis.validation_status.value,
+        },
+        chain_tx_hash=chain_tx,
     )
     return ref
 
 
-@router.get("/documents/{document_id}", response_model=DocumentReference)
+@router.get("/documents/{document_id}")
 def get_document(
+    document_id: str,
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    storage: StorageAdapter = Depends(get_p3_storage_adapter),
+):
+    doc = db.query(DocumentRecordORM).filter(DocumentRecordORM.document_id == document_id).first()
+    if not doc:
+        raise HTTPException(status_code=404, detail="Document not found")
+    loan = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == doc.loan_id).first()
+    if loan:
+        assert_loan_access(db, loan, user)
+    try:
+        content = storage.retrieve_bytes(doc.cid, doc.content_hash)
+        return Response(
+            content=content,
+            media_type="application/pdf",
+            headers={"Content-Disposition": f"attachment; filename={doc.filename}"},
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except IntegrationUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.get("/documents/{document_id}/metadata", response_model=DocumentReference)
+def get_document_metadata(
     document_id: str,
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
@@ -415,24 +622,44 @@ def get_document(
 @router.post("/loans/{loan_id}/documents/analyze", response_model=DocumentIntelligenceResponse)
 def analyze_document(
     loan_id: str,
-    document_id: str,
+    document_id: Optional[str] = None,
     user: UserContext = Depends(require_roles(Role.BORROWER, Role.LENDER, Role.AUDITOR)),
     db: Session = Depends(get_db),
     p2: DocumentIntelligenceAdapter = Depends(get_p2_adapter),
+    storage: StorageAdapter = Depends(get_p3_storage_adapter),
 ) -> DocumentIntelligenceResponse:
-    doc = (
-        db.query(DocumentRecordORM)
-        .filter(DocumentRecordORM.document_id == document_id, DocumentRecordORM.loan_id == loan_id)
-        .first()
-    )
+    query = db.query(DocumentRecordORM).filter(DocumentRecordORM.loan_id == loan_id)
+    if document_id:
+        query = query.filter(DocumentRecordORM.document_id == document_id)
+    else:
+        query = query.order_by(DocumentRecordORM.uploaded_at.desc())
+    doc = query.first()
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
+
+    if doc.analysis_json:
+        return DocumentIntelligenceResponse.model_validate(doc.analysis_json)
+
+    loan = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    expected = (
+        {
+            "monthly_income": float(loan.monthly_income),
+            "requested_amount": float(loan.requested_amount),
+            "tenure_months": loan.tenure_months,
+        }
+        if loan
+        else {}
+    )
     try:
-        res = p2.analyze(
+        raw_bytes = storage.retrieve_bytes(doc.cid, doc.content_hash)
+        res = p2.analyze_bytes(
+            content=raw_bytes,
+            filename=doc.filename,
+            content_type="application/pdf",
             loan_id=loan_id,
             document_id=doc.document_id,
             document_type=doc.document_type,
-            content_hash=doc.content_hash,
+            expected_fields=expected,
         )
     except IntegrationUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -448,6 +675,7 @@ def decide_loan(
     payload: DecisionRequest,
     user: UserContext = Depends(require_roles(Role.LENDER)),
     db: Session = Depends(get_db),
+    chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> LoanApplicationResponse:
     row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
     if not row:
@@ -459,6 +687,14 @@ def decide_loan(
         assert_public_transition(LoanStatus(row.status), target)
     except InvalidStateTransitionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    chain_tx: Optional[str] = None
+    if settings.chain_enabled:
+        act = "approve" if target == LoanStatus.APPROVED else "reject"
+        c_res = chain.record_stage(loan_id, act, Decimal(0), {"decision": payload.decision})
+        if not c_res.success:
+            raise HTTPException(status_code=409, detail=c_res.message)
+        chain_tx = c_res.transaction_hash
 
     row.status = target.value
     row.decision_reason = payload.reason
@@ -485,8 +721,88 @@ def decide_loan(
         event_type="LenderDecided",
         actor_id=user.user_id,
         payload={"decision": payload.decision, "reason": payload.reason},
+        chain_tx_hash=chain_tx,
     )
-    return _to_loan_response(row)
+    return _to_loan_response(db, row)
+
+
+@router.post("/loans/{loan_id}/accept")
+def accept_terms_from_ui(
+    loan_id: str,
+    user: UserContext = Depends(require_roles(Role.BORROWER)),
+    db: Session = Depends(get_db),
+    chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
+) -> dict[str, Any]:
+    """UI-compatible borrower agreement acceptance route."""
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, row, user)
+    if row.status != LoanStatus.APPROVED.value:
+        raise HTTPException(status_code=409, detail="Loan must be APPROVED before acceptance")
+
+    offer = (
+        db.query(LoanOfferORM)
+        .filter(LoanOfferORM.loan_id == loan_id, LoanOfferORM.status == "PROPOSED")
+        .first()
+    )
+    if not offer:
+        offer = LoanOfferORM(
+            offer_id=f"off_{uuid.uuid4().hex[:10]}",
+            loan_id=loan_id,
+            approved_amount=row.requested_amount,
+            interest_rate_bps=0,
+            tenure_months=row.tenure_months,
+            conditions=[],
+            status="ACCEPTED",
+            created_by=row.decided_by or "lender",
+        )
+        db.add(offer)
+    else:
+        offer.status = "ACCEPTED"
+
+    chain_tx: Optional[str] = None
+    if settings.chain_enabled:
+        c_res = chain.record_stage(loan_id, "accept", Decimal(0), {"offer_id": offer.offer_id})
+        if not c_res.success:
+            raise HTTPException(status_code=409, detail=c_res.message)
+        chain_tx = c_res.transaction_hash
+
+    row.internal_state = InternalWorkflowState.AGREEMENT_ACCEPTED.value
+    db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="OfferAccepted",
+        actor_id=user.user_id,
+        payload={"offer_id": offer.offer_id},
+        chain_tx_hash=chain_tx,
+    )
+    return {"loan_id": loan_id, "offer_id": offer.offer_id, "stage": "ACCEPTED"}
+
+
+@router.post("/loans/{loan_id}/fund", response_model=ChainActionResult)
+def fund_escrow_from_ui(
+    loan_id: str,
+    user: UserContext = Depends(require_roles(Role.LENDER)),
+    _step_up: UserContext = Depends(require_step_up),
+    db: Session = Depends(get_db),
+    chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
+) -> ChainActionResult:
+    """UI-compatible escrow funding route for full requested_amount."""
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    return fund_escrow(
+        loan_id=loan_id,
+        payload=EscrowFundRequest(
+            amount=Decimal(row.requested_amount),
+            idempotency_key=f"fund-{loan_id}-v{row.workflow_version}",
+        ),
+        user=user,
+        db=db,
+        chain=chain,
+    )
 
 
 @router.post("/loans/{loan_id}/offers")
@@ -501,7 +817,6 @@ def create_offer(
         raise HTTPException(status_code=404, detail="Loan not found")
     assert_loan_access(db, row, user)
 
-    # Supersede prior offers
     db.query(LoanOfferORM).filter(LoanOfferORM.loan_id == loan_id).update({"status": "SUPERSEDED"})
     offer_id = f"off_{uuid.uuid4().hex[:10]}"
     offer = LoanOfferORM(
@@ -516,6 +831,18 @@ def create_offer(
     )
     db.add(offer)
     db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="OfferProposed",
+        actor_id=user.user_id,
+        payload={
+            "offer_id": offer_id,
+            "approved_amount": str(payload.approved_amount),
+            "interest_rate_bps": payload.interest_rate_bps,
+            "tenure_months": payload.tenure_months,
+        },
+    )
     return {"offer_id": offer_id, "loan_id": loan_id, "status": "PROPOSED"}
 
 
@@ -564,7 +891,6 @@ def propose_authorization(
         raise HTTPException(status_code=404, detail="Loan not found")
     assert_loan_access(db, row, user)
 
-    # Invalidate prior pending/approved proposals when a new proposal is submitted
     db.query(AuthorizationProposalORM).filter(
         AuthorizationProposalORM.loan_id == loan_id,
         AuthorizationProposalORM.action_type == payload.action_type,
@@ -602,6 +928,7 @@ def review_authorization(
     loan_id: str,
     payload: AuthorizationReviewRequest,
     user: UserContext = Depends(require_roles(Role.LENDER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     prop = (
@@ -661,6 +988,13 @@ def add_participation(
     )
     db.add(part)
     db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="ParticipationAllocated",
+        actor_id=user.user_id,
+        payload={"institution_id": payload.institution_id, "share_percent": str(payload.share_percent)},
+    )
     return {"loan_id": loan_id, "institution_id": payload.institution_id, "total_allocated": str(total)}
 
 
@@ -669,6 +1003,7 @@ def fund_escrow(
     loan_id: str,
     payload: EscrowFundRequest,
     user: UserContext = Depends(require_roles(Role.LENDER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> ChainActionResult:
@@ -706,6 +1041,7 @@ def disburse_loan(
     loan_id: str,
     payload: DisburseRequest,
     user: UserContext = Depends(require_roles(Role.LENDER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> ChainActionResult:
@@ -751,6 +1087,7 @@ def record_repayment(
     loan_id: str,
     payload: RepaymentRequest,
     user: UserContext = Depends(require_roles(Role.BORROWER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> ChainActionResult:
@@ -763,19 +1100,23 @@ def record_repayment(
     if payload.amount > Decimal(row.outstanding_balance):
         raise HTTPException(status_code=422, detail="Repayment exceeds outstanding balance")
 
+    idem_key = payload.idempotency_key or f"rep-{uuid.uuid4().hex[:12]}"
     try:
         res = chain.record_repayment(
-            loan_id=loan_id, amount=payload.amount, idempotency_key=payload.idempotency_key
+            loan_id=loan_id, amount=payload.amount, idempotency_key=idem_key
         )
     except IntegrationUnavailableError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    if not res.success:
+        raise HTTPException(status_code=409, detail=res.message)
 
     rep = RepaymentORM(
         repayment_id=f"rep_{uuid.uuid4().hex[:10]}",
         loan_id=loan_id,
         payer_id=user.user_id,
         amount=payload.amount,
-        idempotency_key=payload.idempotency_key,
+        idempotency_key=idem_key,
         chain_tx_hash=res.transaction_hash,
     )
     try:
@@ -824,6 +1165,16 @@ def list_repayments(
     ]
 
 
+@router.get("/loans/{loan_id}/reconcile/{tx_hash}")
+def reconcile_tx(
+    loan_id: str,
+    tx_hash: str,
+    user: UserContext = Depends(get_current_user),
+    chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
+) -> dict[str, Any]:
+    return {"loan_id": loan_id, **chain.reconcile_transaction(tx_hash)}
+
+
 @router.post("/loans/{loan_id}/disputes")
 def open_dispute(
     loan_id: str,
@@ -834,6 +1185,9 @@ def open_dispute(
     row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, row, user)
+    if row.status in (LoanStatus.REJECTED.value, LoanStatus.CLOSED.value):
+        raise HTTPException(status_code=409, detail=f"Cannot dispute a {row.status} loan")
     dispute_id = f"disp_{uuid.uuid4().hex[:10]}"
     db.add(
         DisputeORM(
@@ -847,7 +1201,75 @@ def open_dispute(
     row.status = LoanStatus.DISPUTED.value
     row.internal_state = InternalWorkflowState.NEGOTIATING.value
     db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="DisputeOpened",
+        actor_id=user.user_id,
+        payload={"dispute_id": dispute_id, "field": payload.disputed_field, "reason": payload.reason},
+    )
     return {"dispute_id": dispute_id, "status": "OPEN"}
+
+
+@router.post("/loans/{loan_id}/disputes/{dispute_id}/resolve")
+def resolve_dispute(
+    loan_id: str,
+    dispute_id: str,
+    payload: DisputeResolveRequest,
+    user: UserContext = Depends(require_roles(Role.LENDER, Role.AUDITOR, Role.ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Human review closes a dispute; the loan returns to the stage its evidence supports."""
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, row, user)
+    dispute = (
+        db.query(DisputeORM)
+        .filter(DisputeORM.dispute_id == dispute_id, DisputeORM.loan_id == loan_id)
+        .first()
+    )
+    if not dispute:
+        raise HTTPException(status_code=404, detail="Dispute not found")
+    if dispute.status != "OPEN":
+        raise HTTPException(status_code=409, detail=f"Dispute is already {dispute.status}")
+    if dispute.raised_by == user.user_id:
+        raise HTTPException(status_code=403, detail="The party that raised a dispute cannot resolve it")
+
+    dispute.status = "RESOLVED"
+    still_open = (
+        db.query(DisputeORM)
+        .filter(DisputeORM.loan_id == loan_id, DisputeORM.status == "OPEN", DisputeORM.dispute_id != dispute_id)
+        .count()
+    )
+    if not still_open and row.status == LoanStatus.DISPUTED.value:
+        accepted = (
+            db.query(LoanOfferORM)
+            .filter(LoanOfferORM.loan_id == loan_id, LoanOfferORM.status == "ACCEPTED")
+            .first()
+        )
+        if row.decided_by and accepted:
+            row.status = LoanStatus.APPROVED.value
+            row.internal_state = (
+                InternalWorkflowState.ESCROW_FUNDED.value
+                if Decimal(row.escrow_balance) > 0
+                else InternalWorkflowState.AGREEMENT_ACCEPTED.value
+            )
+        elif row.decided_by:
+            row.status = LoanStatus.APPROVED.value
+            row.internal_state = InternalWorkflowState.OFFER_PENDING.value
+        else:
+            row.status = LoanStatus.UNDER_REVIEW.value
+            row.internal_state = InternalWorkflowState.DOCUMENT_REVIEW_PENDING.value
+    db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="DisputeResolved",
+        actor_id=user.user_id,
+        payload={"dispute_id": dispute_id, "resolution": payload.resolution},
+    )
+    return {"dispute_id": dispute_id, "status": "RESOLVED", "loan_status": row.status}
 
 
 @router.post("/loans/{loan_id}/negotiations")
@@ -857,6 +1279,10 @@ def create_negotiation(
     user: UserContext = Depends(require_roles(Role.BORROWER, Role.LENDER)),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, row, user)
     neg_id = f"neg_{uuid.uuid4().hex[:10]}"
     db.add(
         NegotiationORM(
@@ -870,6 +1296,18 @@ def create_negotiation(
         )
     )
     db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="NegotiationProposed",
+        actor_id=user.user_id,
+        payload={
+            "negotiation_id": neg_id,
+            "amount": str(payload.proposed_amount) if payload.proposed_amount else None,
+            "rate_bps": payload.proposed_rate_bps,
+            "tenure_months": payload.proposed_tenure_months,
+        },
+    )
     return {"negotiation_id": neg_id, "status": "OPEN"}
 
 
@@ -887,8 +1325,22 @@ def respond_negotiation(
     )
     if not neg:
         raise HTTPException(status_code=404, detail="Negotiation not found")
-    neg.status = payload.action
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if row:
+        assert_loan_access(db, row, user)
+    if neg.status != "OPEN":
+        raise HTTPException(status_code=409, detail=f"Negotiation is already {neg.status}")
+    if neg.proposer_id == user.user_id:
+        raise HTTPException(status_code=403, detail="The proposer cannot respond to their own proposal")
+    neg.status = {"ACCEPT": "ACCEPTED", "COUNTER": "COUNTERED", "REJECT": "REJECTED"}[payload.action]
     db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="NegotiationResponded",
+        actor_id=user.user_id,
+        payload={"negotiation_id": neg.negotiation_id, "action": payload.action, "message": payload.message},
+    )
     return {"negotiation_id": neg.negotiation_id, "status": neg.status}
 
 
@@ -902,12 +1354,20 @@ def withdraw_loan(
     row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
     if not row:
         raise HTTPException(status_code=404, detail="Loan not found")
-    if row.status in (LoanStatus.ACTIVE.value, LoanStatus.CLOSED.value):
-        raise HTTPException(status_code=409, detail="Cannot withdraw after disbursement")
+    assert_loan_access(db, row, user)
+    if row.status in (LoanStatus.ACTIVE.value, LoanStatus.CLOSED.value, LoanStatus.REJECTED.value):
+        raise HTTPException(status_code=409, detail=f"Cannot withdraw a {row.status} loan")
     row.status = LoanStatus.DISPUTED.value
     row.internal_state = InternalWorkflowState.WITHDRAWAL_REVIEW.value
     row.decision_reason = payload.reason
     db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="WithdrawalRequested",
+        actor_id=user.user_id,
+        payload={"reason": payload.reason},
+    )
     return {"loan_id": loan_id, "internal_state": row.internal_state}
 
 
@@ -918,6 +1378,10 @@ def create_advisory(
     user: UserContext = Depends(require_roles(Role.AUDITOR, Role.LENDER)),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, row, user)
     adv_id = f"adv_{uuid.uuid4().hex[:10]}"
     db.add(
         AuditorAdvisoryORM(
@@ -930,7 +1394,114 @@ def create_advisory(
         )
     )
     db.commit()
+    record_audit_event(
+        db,
+        loan_id=loan_id,
+        event_type="AdvisoryRecorded",
+        actor_id=user.user_id,
+        payload={"advisory_id": adv_id, "recommendation": payload.recommendation},
+    )
     return {"advisory_id": adv_id, "recommendation": payload.recommendation}
+
+
+@router.get("/loans/{loan_id}/workflow")
+def get_loan_workflow(
+    loan_id: str,
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Offers, maker-checker proposals, negotiations, disputes, advisories, shares and repayments."""
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, row, user)
+
+    def _all(model, order_col):
+        return db.query(model).filter(model.loan_id == loan_id).order_by(order_col.desc()).all()
+
+    return {
+        "loan_id": loan_id,
+        "escrow_balance": str(row.escrow_balance),
+        "offers": [
+            {
+                "offer_id": o.offer_id,
+                "approved_amount": str(o.approved_amount),
+                "interest_rate_bps": o.interest_rate_bps,
+                "tenure_months": o.tenure_months,
+                "conditions": o.conditions or [],
+                "status": o.status,
+                "created_by": o.created_by,
+                "created_at": o.created_at.isoformat(),
+            }
+            for o in _all(LoanOfferORM, LoanOfferORM.created_at)
+        ],
+        "proposals": [
+            {
+                "proposal_id": p.proposal_id,
+                "action_type": p.action_type,
+                "maker_id": p.maker_id,
+                "checker_id": p.checker_id,
+                "proposal_hash": p.proposal_hash,
+                "reason": p.reason,
+                "checker_reason": p.checker_reason,
+                "status": p.status,
+                "created_at": p.created_at.isoformat(),
+            }
+            for p in _all(AuthorizationProposalORM, AuthorizationProposalORM.created_at)
+        ],
+        "negotiations": [
+            {
+                "negotiation_id": n.negotiation_id,
+                "proposer_id": n.proposer_id,
+                "proposed_amount": str(n.proposed_amount) if n.proposed_amount is not None else None,
+                "proposed_rate_bps": n.proposed_rate_bps,
+                "proposed_tenure_months": n.proposed_tenure_months,
+                "message": n.message,
+                "status": n.status,
+                "created_at": n.created_at.isoformat(),
+            }
+            for n in _all(NegotiationORM, NegotiationORM.created_at)
+        ],
+        "disputes": [
+            {
+                "dispute_id": d.dispute_id,
+                "raised_by": d.raised_by,
+                "disputed_field": d.disputed_field,
+                "reason": d.reason,
+                "status": d.status,
+                "created_at": d.created_at.isoformat(),
+            }
+            for d in _all(DisputeORM, DisputeORM.created_at)
+        ],
+        "advisories": [
+            {
+                "advisory_id": a.advisory_id,
+                "author_id": a.author_id,
+                "author_role": a.author_role,
+                "recommendation": a.recommendation,
+                "advisory_text": a.advisory_text,
+                "created_at": a.created_at.isoformat(),
+            }
+            for a in _all(AuditorAdvisoryORM, AuditorAdvisoryORM.created_at)
+        ],
+        "participations": [
+            {
+                "institution_id": p.institution_id,
+                "share_percent": str(p.share_percent),
+                "status": p.status,
+            }
+            for p in _all(BankParticipationORM, BankParticipationORM.created_at)
+        ],
+        "repayments": [
+            {
+                "repayment_id": r.repayment_id,
+                "amount": str(r.amount),
+                "chain_tx_hash": r.chain_tx_hash,
+                "created_at": r.created_at.isoformat(),
+            }
+            for r in _all(RepaymentORM, RepaymentORM.created_at)
+        ],
+    }
 
 
 @router.get("/loans/{loan_id}/events", response_model=list[AuditEvent])
@@ -939,6 +1510,10 @@ def get_loan_events(
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[AuditEvent]:
+    loan = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, loan, user)
     rows = (
         db.query(AuditEventORM)
         .filter(AuditEventORM.loan_id == loan_id)
@@ -964,10 +1539,19 @@ def get_loan_events(
 @router.get("/loans/{loan_id}/verify")
 def verify_loan_audit(
     loan_id: str,
+    tamper: int = 0,
     user: UserContext = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
-    return verify_audit_chain(db, loan_id)
+    loan = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not loan:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, loan, user)
+    if tamper == 1:
+        res = simulate_tamper(db, loan_id)
+        return {**res, "valid": res["verified"]}
+    res = verify_audit_chain(db, loan_id)
+    return {**res, "valid": res["verified"]}
 
 
 @router.get("/loans/{loan_id}/trust-passport")
@@ -1018,11 +1602,13 @@ def get_trust_passport(
         "escrow_balance": str(loan.escrow_balance),
         "outstanding_balance": str(loan.outstanding_balance),
         "trust_checks": {
+            "identity_verified": user.verified_identity,
             "genuine_borrower_risk_completed": bool(
                 borrower_risk and borrower_risk.status == "COMPLETED" and borrower_risk.is_genuine
             ),
             "documents_stored_count": len(docs),
             "maker_checker_authorized": approved_auth,
+            "escrow_funded": Decimal(loan.escrow_balance) >= Decimal(loan.requested_amount),
             "open_disputes_count": len(open_disputes),
             "audit_chain_verified": audit_status["verified"],
         },
@@ -1034,6 +1620,7 @@ def get_trust_passport(
                 "model_name": borrower_risk.model_name,
                 "model_version": borrower_risk.model_version,
                 "is_genuine": borrower_risk.is_genuine,
+                "timestamp": borrower_risk.created_at.isoformat(),
             }
             if borrower_risk
             else None
@@ -1045,6 +1632,7 @@ def get_trust_passport(
                 "risk_score": lender_risk.risk_score,
                 "advisory_only": True,
                 "is_genuine": lender_risk.is_genuine,
+                "timestamp": lender_risk.created_at.isoformat(),
             }
             if lender_risk
             else None
@@ -1056,6 +1644,8 @@ def get_trust_passport(
                 "cid": d.cid,
                 "content_hash": d.content_hash,
                 "analysis_status": (d.analysis_json or {}).get("validation_status"),
+                "discrepancies": (d.analysis_json or {}).get("discrepancies", []),
+                "summary": (d.analysis_json or {}).get("summary"),
             }
             for d in docs
         ],

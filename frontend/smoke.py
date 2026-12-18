@@ -1,36 +1,42 @@
-"""Run against the local Vite server in demo mode."""
-from os import getenv
+"""Test authenticated portals against a fresh local API with demo inbox only."""
+import os
+import re
 from shutil import which
 from playwright.sync_api import sync_playwright
 
+url = os.getenv("TRUSTLEND_URL", "http://127.0.0.1:5173")
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=which("chromium"))
-    for width in (375, 1300):
-        page = browser.new_page(viewport={"width": width, "height": 850}, has_touch=True)
+    for role, width in [("borrower", 375), ("lender", 1300), ("admin", 375), ("auditor", 1300)]:
+        page = browser.new_page(viewport={"width": width, "height": 860})
+        page.set_default_timeout(12000)
         errors = []
-        page.on("pageerror", lambda error: errors.append(error))
-        page.set_default_timeout(8000)
-        page.goto(getenv("TRUSTLEND_URL","http://127.0.0.1:5173"))
-        page.locator(".simulation").wait_for()
-        toggle = page.locator("#menu-toggle")
-        toggle.click()
-        page.locator("nav").get_by_text("lender", exact=True).wait_for()
-        page.keyboard.press("Escape")
-        assert toggle.get_attribute("aria-expanded") == "false"
-        for role in ("lender", "borrower", "admin", "auditor"):
-            page.get_by_label("Switch demo role").select_option(role)
-            page.locator(".visual." + role).wait_for()
-            page.locator("canvas").tap(position={"x": 80, "y": 60})
-            page.get_by_label("Pause animation").click()
-            page.get_by_label("Resume animation").click()
-            for tab in ("Applications", "Activity", "Home"):
-                if toggle.get_attribute("aria-expanded") == "false":
-                    toggle.click()
-                page.locator("nav").get_by_text(tab, exact=True).click()
-                if width < 860:
-                    assert not page.locator("nav").is_visible()
-                assert page.evaluate("document.documentElement.scrollWidth") <= width, (role, tab, width)
-            print("PASS", width, role)
+        page.on("pageerror", lambda err: errors.append(err))
+        page.goto(url + "/#lender")
+        page.locator(".portal-grid").wait_for()
+        assert not page.locator("select").count()
+        page.locator(f'a[href="#/login/{role}"]').first.click()
+        page.locator(".demo-acc").first.click()
+        with page.expect_response("**/auth/demo-inbox/*") as inbox:
+            page.locator('button[type="submit"]').click()
+        page.locator("button.mail-row").click()
+        body = inbox.value.json()["text"]
+        code = re.search(r"\b[0-9]{6}\b", body).group()
+        page.get_by_label("Digit 1").fill(code)
+        page.locator(".sidebar").wait_for()
+        assert not page.locator(".sidebar select").count()
+        page.reload()
+        page.locator(".sidebar").wait_for()
+        assert role in page.locator(".page-head .eyebrow").inner_text().lower()
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
+        if role == "borrower":
+            page.goto(url + "/#/admin")
+            page.locator(".forbidden").wait_for()
+        if width < 820:
+            page.get_by_label("Expand sidebar").click()
+        page.get_by_label("Sign out").click()
+        page.locator(".portal-grid").wait_for()
         assert not errors, errors
+        print("PASS", role, width)
         page.close()
     browser.close()

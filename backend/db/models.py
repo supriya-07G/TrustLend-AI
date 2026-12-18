@@ -32,6 +32,19 @@ class InstitutionORM(Base):
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
 
+class LoanProductORM(Base):
+    __tablename__ = "loan_products"
+
+    product_id = Column(String(64), primary_key=True)
+    name = Column(String(128), nullable=False)
+    min_amount = Column(Numeric(18, 2), nullable=False, default=Decimal("1000.00"))
+    max_amount = Column(Numeric(18, 2), nullable=False, default=Decimal("500000.00"))
+    max_tenure_months = Column(Integer, nullable=False, default=60)
+    interest_rate_bps = Column(Integer, nullable=False, default=850)
+    active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
 class InstitutionMembershipORM(Base):
     __tablename__ = "institution_memberships"
     __table_args__ = (UniqueConstraint("user_id", "institution_id", name="uq_user_inst"),)

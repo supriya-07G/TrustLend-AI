@@ -1,17 +1,68 @@
 """Administrative endpoints for users, institutions, model registry, jobs, and DLQ replay."""
 
+from decimal import Decimal
+import uuid
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from backend.auth.dependencies import DEMO_USERS, require_roles
 from backend.core.schemas import Role, UserContext
 from backend.db.database import get_db
-from backend.db.models import InstitutionORM, JobQueueORM
+from backend.db.models import InstitutionORM, JobQueueORM, LoanProductORM
 from backend.events.bus import replay_dead_letter_job
 from backend.ml.registry import model_registry
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+
+class LoanProductCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=128)
+    min_amount: Decimal = Field(gt=Decimal("0"), default=Decimal("1000.00"))
+    max_amount: Decimal = Field(gt=Decimal("0"), default=Decimal("500000.00"))
+    max_tenure_months: int = Field(gt=0, le=360, default=60)
+    interest_rate_bps: int = Field(ge=0, le=10000, default=850)
+
+
+@router.get("/loan-products")
+def list_loan_products(
+    user: UserContext = Depends(require_roles(Role.ADMIN, Role.LENDER, Role.BORROWER)),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    rows = db.query(LoanProductORM).all()
+    return [
+        {
+            "product_id": p.product_id,
+            "name": p.name,
+            "min_amount": str(p.min_amount),
+            "max_amount": str(p.max_amount),
+            "max_tenure_months": p.max_tenure_months,
+            "interest_rate_bps": p.interest_rate_bps,
+            "active": p.active,
+        }
+        for p in rows
+    ]
+
+
+@router.post("/loan-products")
+def create_loan_product(
+    payload: LoanProductCreate,
+    user: UserContext = Depends(require_roles(Role.ADMIN)),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    pid = f"prod_{uuid.uuid4().hex[:8]}"
+    row = LoanProductORM(
+        product_id=pid,
+        name=payload.name,
+        min_amount=payload.min_amount,
+        max_amount=payload.max_amount,
+        max_tenure_months=payload.max_tenure_months,
+        interest_rate_bps=payload.interest_rate_bps,
+    )
+    db.add(row)
+    db.commit()
+    return {"product_id": pid, "name": row.name, "active": row.active}
 
 
 @router.get("/users")

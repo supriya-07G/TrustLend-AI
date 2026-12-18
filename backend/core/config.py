@@ -32,7 +32,7 @@ class Settings:
     cors_origins: list[str] = field(
         default_factory=lambda: [
             o.strip()
-            for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",")
+            for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
             if o.strip()
         ]
     )
@@ -45,6 +45,8 @@ class Settings:
     supabase_jwt_audience: str = os.getenv("SUPABASE_JWT_AUDIENCE", "authenticated")
     supabase_jwt_issuer: str = os.getenv("SUPABASE_JWT_ISSUER", "")
     allow_demo_auth: bool = os.getenv("ALLOW_DEMO_AUTH", "true").lower() == "true"
+    # Static demo tokens + /demo/session skip password, 2FA and step-up. Turn off for a locked-down demo.
+    allow_demo_tokens: bool = os.getenv("ALLOW_DEMO_TOKENS", "true").lower() == "true"
 
     # Dual ML Model Artifacts (missing-model-safe)
     borrower_model_path: str = os.getenv(
@@ -54,6 +56,11 @@ class Settings:
         "LENDER_MODEL_PATH", "models/lender/portable_model.json"
     )
     model_manifest_path: str = os.getenv("MODEL_MANIFEST_PATH", "models/manifest.json")
+
+    # P3 Blockchain & IPFS Integrations
+    chain_enabled: bool = os.getenv("CHAIN_ENABLED", "false").lower() == "true"
+    chain_rpc_url: str = os.getenv("CHAIN_RPC_URL", "http://127.0.0.1:8545")
+    ipfs_enabled: bool = os.getenv("IPFS_ENABLED", "true").lower() == "true"
 
     # Security & Operational Limits
     max_upload_bytes: int = int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024)))
