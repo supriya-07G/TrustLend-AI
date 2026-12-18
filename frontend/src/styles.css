@@ -641,3 +641,43 @@ textarea { resize: vertical; }
 }
 .who small { display: block; }
 .who-email { color: var(--muted); font-family: var(--mono); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 170px; }
+
+/* ---------- two-step (email code) ---------- */
+.auth-progress { list-style: none; display: flex; gap: 6px; margin: 0 0 18px; padding: 0; font-size: 11.5px; color: var(--muted); }
+.auth-progress li { flex: 1; display: flex; align-items: center; gap: 6px; padding-bottom: 8px; border-bottom: 2px solid var(--line2); transition: 0.3s; }
+.auth-progress li span { width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; font-size: 10.5px; font-weight: 700; border: 1px solid var(--line2); }
+.auth-progress li.on { color: var(--text); border-color: var(--c); }
+.auth-progress li.on span { background: var(--c); color: #04101a; border-color: var(--c); }
+.auth-progress li.done { color: var(--ok); border-color: var(--ok); }
+.auth-progress li.done span { background: var(--ok); color: #04101a; border-color: var(--ok); }
+.otp-step { display: flex; flex-direction: column; gap: 14px; animation: slideIn 0.4s both; }
+.otp-step h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 22px; }
+.otp-step h2 svg { color: var(--c); }
+.otp-step > p { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.otp-step .hl { color: var(--text); }
+.otp-boxes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.otp-boxes[data-shake] { animation: shake 0.4s; }
+.otp-boxes input { text-align: center; font-family: var(--mono); font-size: 24px; font-weight: 700; padding: 12px 0; caret-color: var(--c); }
+.otp-boxes input:focus { border-color: var(--c); }
+.otp-boxes.ok input { border-color: var(--ok); color: var(--ok); box-shadow: 0 0 0 3px rgba(34, 245, 154, 0.15); }
+.otp-meta { display: flex; justify-content: space-between; align-items: center; font-size: 12.5px; color: var(--muted); }
+.otp-meta .link:disabled { color: var(--muted); cursor: default; }
+.demo-inbox { border: 1px dashed var(--line2); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.demo-inbox-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; }
+.demo-inbox-head svg { color: var(--c); }
+.demo-inbox-head small { flex-basis: 100%; color: var(--muted); font-size: 11.5px; }
+.mail-row { display: grid; grid-template-columns: 8px auto 1fr; grid-template-rows: auto auto; column-gap: 10px; align-items: center; text-align: left; width: 100%; padding: 10px 12px; border-radius: 10px; background: rgba(120, 160, 255, 0.06); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; animation: rise 0.4s both; }
+.mail-row:hover { border-color: var(--c); }
+.mail-row.pending { display: flex; gap: 8px; color: var(--muted); cursor: default; }
+.mail-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 10px var(--c); grid-row: 1 / 3; }
+.mail-from { font-weight: 700; }
+.mail-subj { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mail-to { grid-column: 2 / 4; color: var(--muted); font-size: 11.5px; }
+.mail-frame { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 10px; background: #05070f; }
+
+/* ---------- step-up modal ---------- */
+.stepup-back { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 20px; background: rgba(3, 5, 12, 0.72); backdrop-filter: blur(6px); animation: fadeIn 0.2s; }
+.stepup-card { --c: var(--warn); position: relative; width: min(460px, 100%); max-height: 92vh; overflow: auto; background: var(--panel-solid); border: 1px solid rgba(255, 181, 71, 0.45); border-radius: 20px; padding: 26px; box-shadow: 0 30px 80px -30px rgba(255, 181, 71, 0.5); animation: rise 0.35s both; display: flex; flex-direction: column; gap: 12px; }
+.stepup-badge { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; color: #1a1003; background: linear-gradient(135deg, var(--warn), #ff8a4c); box-shadow: 0 8px 24px -8px var(--warn); }
+.stepup-wait { display: flex; align-items: center; gap: 8px; margin: 0; }
+.session-timer.money { color: var(--warn); border-color: rgba(255, 181, 71, 0.4); }

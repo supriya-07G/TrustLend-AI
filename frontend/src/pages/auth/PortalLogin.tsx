@@ -1,11 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import {
-  ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck, ShieldAlert, Check, X, KeyRound, Timer,
+  ArrowLeft, ArrowRight, Eye, EyeOff, Loader2, Lock, Mail, ShieldCheck, ShieldAlert, Check, X, KeyRound, Timer, MailCheck,
 } from "lucide-react";
-import { ApiError, LoginResult, PortalsResponse, api, getPortals, login } from "../../api";
+import { ApiError, LoginResult, OtpChallenge, PortalsResponse, api, getPortals, login, verifyOtp } from "../../api";
+import OtpStep from "./OtpStep";
 import { PORTAL_DEFS, PortalDef, portalFor } from "./portalDefs";
 
-const STEPS = ["Checking password (PBKDF2-SHA256)", "Signing Ed25519 session credential", "Verifying credential & role with the API"];
+const STEPS = ["Checking password (PBKDF2-SHA256)", "Checking account matches this portal", "Emailing a one-time code"];
 
 export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef; onSignedIn: (r: LoginResult) => void }) {
   const [info, setInfo] = useState<PortalsResponse | null>(null);
@@ -17,11 +18,12 @@ export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef;
   const [error, setError] = useState<{ text: string; portal?: string; locked?: number } | null>(null);
   const [touched, setTouched] = useState(false);
   const [shake, setShake] = useState(0);
+  const [challenge, setChallenge] = useState<OtpChallenge | null>(null);
   const emailRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     getPortals().then(setInfo).catch(() => setInfo(null));
-    setEmail(""); setPassword(""); setError(null); setTouched(false); setStep(-1);
+    setEmail(""); setPassword(""); setError(null); setTouched(false); setStep(-1); setChallenge(null);
     emailRef.current?.focus();
   }, [portal.key]);
 
@@ -44,13 +46,14 @@ export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef;
     try {
       const res = await login(email.trim(), password, portal.key);
       setStep(1);
-      await new Promise((r) => setTimeout(r, 350));
+      await new Promise((r) => setTimeout(r, 300));
       setStep(2);
-      const s = await api("/auth/session", { asToken: res.token });
-      if (s.role !== portal.role) throw new Error("Server returned a different role than this portal.");
+      await new Promise((r) => setTimeout(r, 300));
       setStep(3);
-      await new Promise((r) => setTimeout(r, 450));
-      onSignedIn(res);
+      await new Promise((r) => setTimeout(r, 250));
+      setPassword("");
+      setChallenge(res);
+      setBusy(false);
     } catch (err: any) {
       const body = err instanceof ApiError ? err.body?.detail : null;
       if (err instanceof ApiError && err.status === 403 && body?.correct_portal)
@@ -89,11 +92,28 @@ export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef;
           <div className="sec-notes">
             <div><Lock size={14} /> Passwords are checked against salted PBKDF2 hashes, never stored in plain text.</div>
             <div><ShieldAlert size={14} /> {info?.max_failed_attempts ?? 5} wrong attempts lock the account for {Math.round((info?.lockout_seconds ?? 300) / 60)} minutes.</div>
+            <div><MailCheck size={14} /> Two-step sign-in: after the password, a single-use 6-digit code is emailed to you ({Math.round((info?.second_factor?.code_ttl_seconds ?? 300) / 60)} min, {info?.second_factor?.max_attempts ?? 5} tries).</div>
             <div><Timer size={14} /> Sessions are Ed25519-signed, expire after {ttlMin} minutes and are revoked on sign-out.</div>
           </div>
         </section>
 
         <section className="auth-card" key={shake} data-shake={shake > 0 || undefined}>
+          <ol className="auth-progress">
+            <li className={challenge ? "done" : "on"}><span>1</span> Password</li>
+            <li className={challenge ? "on" : ""}><span>2</span> Email code</li>
+            <li><span>3</span> Signed session</li>
+          </ol>
+          {challenge ? (
+            <OtpStep challenge={challenge}
+              intro={<>Password accepted for <b className="hl">{challenge.user.name}</b>. Enter the code to finish signing in.</>}
+              verify={async (cid, code) => {
+                const res = await verifyOtp(cid, code);
+                const s = await api("/auth/session", { asToken: res.token });
+                if (s.role !== portal.role) throw new Error("Server returned a different role than this portal.");
+                setTimeout(() => onSignedIn(res), 650);
+              }}
+              onRestart={(msg) => { setChallenge(null); setStep(-1); if (msg) { setError({ text: msg }); setShake((n) => n + 1); } }} />
+          ) : (<>
           <h2><KeyRound size={18} /> Sign in</h2>
           <p className="muted">Use your {portal.role} account.</p>
           <form onSubmit={submit} noValidate>
@@ -130,7 +150,7 @@ export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef;
 
             <button className="btn full" type="submit" disabled={busy || !!(error?.locked && error.locked > 0)}>
               {busy ? <Loader2 className="spin" size={16} /> : <ShieldCheck size={16} />}
-              <span>{busy ? "Signing in…" : `Sign in to ${portal.name.toLowerCase()}`}</span>
+              <span>{busy ? "Checking…" : "Continue"}</span>
             </button>
           </form>
 
@@ -164,6 +184,7 @@ export default function PortalLogin({ portal, onSignedIn }: { portal: PortalDef;
               <span key={p.key}><a href={"#/login/" + p.key}>{p.name}</a>{i < arr.length - 1 ? " · " : ""}</span>
             ))}
           </p>
+          </>)}
         </section>
       </div>
     </div>

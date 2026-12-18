@@ -44,6 +44,13 @@ export class ApiError extends Error {
 
 let token = "";
 let onUnauthorized: (() => void) | null = null;
+let onStepUp: (() => Promise<boolean>) | null = null;
+let stepUpPending: Promise<boolean> | null = null;
+
+/** Called when the API answers 428 step_up_required; resolve true once the user entered the code. */
+export function setStepUpHandler(fn: (() => Promise<boolean>) | null) {
+  onStepUp = fn;
+}
 
 export function setToken(t: string) {
   token = t;
@@ -86,6 +93,12 @@ export async function api<T = any>(
   }
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
+    if (res.status === 428 && body?.detail?.code === "step_up_required" && onStepUp && !(opts as any)._retried) {
+      // Several money calls at once share one prompt.
+      stepUpPending = stepUpPending || onStepUp().finally(() => { stepUpPending = null; });
+      if (await stepUpPending) return api<T>(path, { ...opts, _retried: true } as any);
+      throw new ApiError(428, "Cancelled: this money action needs email verification.", body);
+    }
     if (res.status === 401 && opts.asToken === undefined && onUnauthorized) onUnauthorized();
     throw new ApiError(res.status, detailText(body.detail) || `${res.status} ${res.statusText}`, body);
   }
@@ -118,6 +131,7 @@ export interface PortalsResponse {
   max_failed_attempts: number;
   lockout_seconds: number;
   demo_password_hint: string | null;
+  second_factor?: { method: string; delivery: "smtp" | "resend" | "brevo" | "sendgrid" | "demo-inbox"; code_ttl_seconds: number; max_attempts: number };
   portals: PortalInfo[];
 }
 export interface LoginResult {
@@ -133,8 +147,37 @@ export interface LoginResult {
 
 export const getPortals = () => api<PortalsResponse>("/auth/portals", { asToken: "" });
 
+export interface OtpChallenge {
+  mfa_required: true;
+  purpose?: "login" | "step_up";
+  method: "email_otp";
+  challenge_id: string;
+  sent_to: string;
+  delivery: "smtp" | "resend" | "brevo" | "sendgrid" | "demo-inbox";
+  expires_in: number;
+  resend_after: number;
+  sends_left: number;
+  user: { name: string; role: Role };
+}
+
+/** Step 1: password. Returns an email-code challenge, never a session. */
 export function login(email: string, password: string, portal: PortalKey) {
-  return api<LoginResult>("/auth/login", { body: { email, password, portal }, asToken: "" });
+  return api<OtpChallenge>("/auth/login", { body: { email, password, portal }, asToken: "" });
+}
+/** Step 2: the 6-digit code from the email. Returns the signed session. */
+export function verifyOtp(challenge_id: string, code: string) {
+  return api<LoginResult>("/auth/verify-otp", { body: { challenge_id, code }, asToken: "" });
+}
+export function resendOtp(challenge_id: string) {
+  return api<OtpChallenge>("/auth/resend-otp", { body: { challenge_id }, asToken: "" });
+}
+export const stepUpStart = () => api<OtpChallenge>("/auth/step-up/start", { method: "POST" });
+export const stepUpVerify = (challenge_id: string, code: string) =>
+  api<{ verified: boolean; expires_in: number; window_seconds: number }>("/auth/step-up/verify", { body: { challenge_id, code } });
+export const stepUpStatus = () => api<{ required: boolean; active: boolean; expires_in: number; window_seconds: number }>("/auth/step-up");
+
+export function demoInbox(challenge_id: string) {
+  return api<{ to: string; subject: string; text: string; html: string; sent_at: number }>(`/auth/demo-inbox/${challenge_id}`, { asToken: "" });
 }
 
 /** Best effort: the server revokes the credential's id so it cannot be replayed. */

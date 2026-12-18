@@ -9,7 +9,7 @@ from typing import Any, Literal, Optional
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
 
-from backend.auth import accounts
+from backend.auth import accounts, mailer, otp, stepup
 from backend.auth.dependencies import get_current_user
 from backend.core.config import settings
 from backend.core.schemas import Role, UserContext
@@ -31,6 +31,15 @@ class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=256)
     portal: Literal["borrower", "lender", "auditor", "admin"]
+
+
+class VerifyRequest(BaseModel):
+    challenge_id: str = Field(min_length=8, max_length=64)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class ResendRequest(BaseModel):
+    challenge_id: str = Field(min_length=8, max_length=64)
 
 
 def _require_demo_login() -> None:
@@ -62,6 +71,12 @@ def list_portals() -> dict[str, Any]:
         "lockout_seconds": accounts.LOCKOUT_SECONDS,
         # Only reveal the password hint while the published demo default is in use.
         "demo_password_hint": accounts.DEFAULT_DEMO_PASSWORD if default_pw else None,
+        "second_factor": {
+            "method": "email_otp",
+            "delivery": mailer.delivery_channel(),
+            "code_ttl_seconds": otp.OTP_TTL_SECONDS,
+            "max_attempts": otp.OTP_MAX_ATTEMPTS,
+        },
         "portals": [
             {
                 "key": key,
@@ -117,7 +132,73 @@ def login(body: LoginRequest) -> dict[str, Any]:
             },
         )
 
-    accounts.throttle.reset(email)
+    # Password is right and the portal matches: start the email one-time-code step.
+    # No session credential is issued until the code is verified.
+    ch, code = otp.challenges.create(acc.email, body.portal)
+    _send_code(acc, ch, code)
+    return _challenge_response(acc, ch)
+
+
+def _send_code(acc: accounts.Account, ch: otp.Challenge, code: str) -> None:
+    subject, text, html = mailer.otp_email(
+        acc.name, code, PORTALS[ch.portal]["label"], max(1, otp.OTP_TTL_SECONDS // 60),
+        purpose=ch.purpose, window_minutes=max(1, stepup.STEP_UP_WINDOW_SECONDS // 60),
+    )
+    try:
+        mailer.send(ch.challenge_id, mailer.delivery_address(acc.email), subject, text, html)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not send the verification email. Try again in a moment.",
+        ) from exc
+
+
+def _challenge_response(acc: accounts.Account, ch: otp.Challenge) -> dict[str, Any]:
+    return {
+        "mfa_required": True,
+        "method": "email_otp",
+        "purpose": ch.purpose,
+        "challenge_id": ch.challenge_id,
+        "sent_to": otp.mask_email(mailer.delivery_address(acc.email)),
+        "delivery": mailer.delivery_channel(),
+        "expires_in": int(ch.expires_at - time.time()),
+        "resend_after": max(0, int(ch.last_sent + otp.OTP_RESEND_COOLDOWN - time.time())),
+        "sends_left": otp.OTP_MAX_SENDS - ch.sends,
+        "user": {"name": acc.name, "role": acc.role.value},
+    }
+
+
+def _get_challenge(cid: str, purpose: Optional[str] = None) -> tuple[otp.Challenge, accounts.Account]:
+    ch = otp.challenges.get(cid)
+    acc = accounts.ACCOUNTS.get(ch.email) if ch else None
+    if not ch or not acc or (purpose and ch.purpose != purpose):
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="This verification code has expired or was already used. Sign in again.",
+        )
+    return ch, acc
+
+
+@router.post("/verify-otp")
+def verify_otp(body: VerifyRequest) -> dict[str, Any]:
+    _require_demo_login()
+    ch, acc = _get_challenge(body.challenge_id, "login")
+    ok, left = otp.challenges.check(ch, body.code)
+    if not ok:
+        if left == 0:
+            mailer.demo_inbox.drop(ch.challenge_id)
+            accounts.throttle.fail(acc.email)
+            raise HTTPException(
+                status_code=status.HTTP_410_GONE,
+                detail="Too many wrong codes. This code is cancelled; sign in again to get a new one.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=f"Incorrect code. {left} attempt{'s' if left != 1 else ''} left.",
+        )
+
+    mailer.demo_inbox.drop(ch.challenge_id)
+    accounts.throttle.reset(acc.email)
     token = issue_ed25519(
         acc.user_id,
         acc.role.value,
@@ -126,6 +207,7 @@ def login(body: LoginRequest) -> dict[str, Any]:
         perms=acc.permissions or None,
         email=acc.email,
         name=acc.name,
+        amr=["pwd", "otp"],
     )
     claims = verify_ed25519(token)
     return {
@@ -134,8 +216,42 @@ def login(body: LoginRequest) -> dict[str, Any]:
         "expires_at": claims["exp"],
         "issued_at": claims["iat"],
         "session_id": claims["jti"],
+        "auth_methods": claims["amr"],
         "user": _public_user(acc),
     }
+
+
+@router.post("/resend-otp")
+def resend_otp(body: ResendRequest) -> dict[str, Any]:
+    _require_demo_login()
+    ch, acc = _get_challenge(body.challenge_id)
+    wait = int(ch.last_sent + otp.OTP_RESEND_COOLDOWN - time.time())
+    if wait > 0:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Wait {wait} seconds before asking for a new code.",
+            headers={"Retry-After": str(wait)},
+        )
+    if ch.sends >= otp.OTP_MAX_SENDS:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Code resend limit reached. Sign in again to start over.",
+        )
+    code = otp.challenges.rotate(ch)
+    _send_code(acc, ch, code)
+    return _challenge_response(acc, ch)
+
+
+@router.get("/demo-inbox/{challenge_id}")
+def demo_inbox(challenge_id: str) -> dict[str, Any]:
+    """Simulated mailbox, only while no SMTP server is configured (demo mode)."""
+    _require_demo_login()
+    if mailer.smtp_configured():
+        raise HTTPException(status_code=404, detail="Real email delivery is on; check your inbox.")
+    mail = mailer.demo_inbox.get(challenge_id)
+    if not mail:
+        raise HTTPException(status_code=404, detail="No message for this sign-in.")
+    return {"to": mail.to, "subject": mail.subject, "text": mail.text, "html": mail.html, "sent_at": mail.sent_at}
 
 
 def _claims(authorization: Optional[str]) -> Optional[dict[str, Any]]:
@@ -162,6 +278,7 @@ def current_session(
         "institution_id": user.institution_id,
         "permissions": user.institution_permissions,
         "verified_identity": user.verified_identity,
+        "auth_methods": claims.get("amr", []),
         "email": claims.get("email"),
         "name": claims.get("name"),
         "session_id": claims.get("jti"),
@@ -178,5 +295,63 @@ def logout(
     claims = _claims(authorization)
     if claims and claims.get("jti"):
         accounts.revoked.revoke(claims["jti"], claims["exp"])
+        stepup.grants.revoke(claims["jti"])
         return {"signed_out": True, "session_id": claims["jti"]}
     return {"signed_out": True, "session_id": None}
+
+
+# ---------- step-up for money actions ----------
+
+def _portal_session(user: UserContext, authorization: Optional[str]) -> tuple[dict[str, Any], accounts.Account]:
+    claims = stepup.session_claims(authorization)
+    acc = accounts.ACCOUNTS.get((claims or {}).get("email", ""))
+    if not claims or not acc or acc.user_id != user.user_id:
+        raise HTTPException(status_code=400, detail="Step-up verification needs a portal sign-in session.")
+    return claims, acc
+
+
+@router.get("/step-up")
+def step_up_status(
+    user: UserContext = Depends(get_current_user),
+    authorization: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    claims = stepup.session_claims(authorization) or {}
+    required = "otp" in claims.get("amr", [])
+    left = stepup.grants.remaining(claims.get("jti"))
+    return {"required": required, "active": (not required) or left > 0, "expires_in": left,
+            "window_seconds": stepup.STEP_UP_WINDOW_SECONDS}
+
+
+@router.post("/step-up/start")
+def step_up_start(
+    user: UserContext = Depends(get_current_user),
+    authorization: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    claims, acc = _portal_session(user, authorization)
+    portal = next(k for k, p in PORTALS.items() if p["role"] == acc.role)
+    ch, code = otp.challenges.create(acc.email, portal, purpose="step_up", session_id=claims["jti"])
+    _send_code(acc, ch, code)
+    return _challenge_response(acc, ch)
+
+
+@router.post("/step-up/verify")
+def step_up_verify(
+    body: VerifyRequest,
+    user: UserContext = Depends(get_current_user),
+    authorization: Optional[str] = Header(default=None),
+) -> dict[str, Any]:
+    claims, acc = _portal_session(user, authorization)
+    ch, _ = _get_challenge(body.challenge_id, "step_up")
+    if ch.session_id != claims["jti"]:
+        raise HTTPException(status_code=status.HTTP_410_GONE, detail="This code belongs to a different session.")
+    ok, left = otp.challenges.check(ch, body.code)
+    if not ok:
+        if left == 0:
+            mailer.demo_inbox.drop(ch.challenge_id)
+            raise HTTPException(status_code=status.HTTP_410_GONE,
+                                detail="Too many wrong codes. Request a new code to try again.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
+                            detail=f"Incorrect code. {left} attempt{'s' if left != 1 else ''} left.")
+    mailer.demo_inbox.drop(ch.challenge_id)
+    until = stepup.grants.grant(claims["jti"])
+    return {"verified": True, "expires_in": int(until - time.time()), "window_seconds": stepup.STEP_UP_WINDOW_SECONDS}

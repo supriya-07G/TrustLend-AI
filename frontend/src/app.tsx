@@ -1,12 +1,13 @@
 import { ReactElement, createContext, useContext, useEffect, useState } from "react";
 import {
-  LayoutDashboard, FilePlus2, ShieldCheck, Brain, Settings2, LogOut, Link2, Lock, Activity, Timer, ShieldAlert, ArrowLeft,
+  LayoutDashboard, FilePlus2, ShieldCheck, Brain, Settings2, LogOut, Link2, Lock, Activity, Timer, ShieldAlert, ArrowLeft, LockKeyholeOpen,
 } from "lucide-react";
 import { PERSONAS, Persona, LoginResult, api, setToken, setUnauthorizedHandler, logoutSession } from "./api";
 import { ChainBackdrop } from "./fx";
 import { useToast } from "./ui";
 import Portals from "./pages/auth/Portals";
 import PortalLogin from "./pages/auth/PortalLogin";
+import StepUpModal from "./pages/auth/StepUpModal";
 import { portalFor, portalForRole } from "./pages/auth/portalDefs";
 import Dashboard from "./pages/Dashboard";
 import Apply from "./pages/Apply";
@@ -108,6 +109,10 @@ export default function App() {
     if (session) api("/auth/session").catch(() => {});
   }, []);
 
+  // Step-up window for money actions (server is the source of truth; this is only the indicator).
+  const [stepUpUntil, setStepUpUntil] = useState(0);
+  useEffect(() => { setStepUpUntil(0); }, [session?.token]);
+
   // Expire the session client-side at the same moment the server stops accepting it.
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -161,11 +166,13 @@ export default function App() {
   else page = <Dashboard />;
 
   const left = Math.max(0, Math.floor(session.expiresAt - now / 1000));
+  const moneyLeft = Math.max(0, Math.floor((stepUpUntil - now) / 1000));
   const portal = portalForRole(role);
 
   return (
     <SessionCtx.Provider value={{ session, logout: () => logout() }}>
       <ChainBackdrop intensity={0.55} />
+      <StepUpModal onGranted={(sec) => setStepUpUntil(Date.now() + sec * 1000)} />
       <div className="shell">
         <aside className="sidebar">
           <a className="brand" href="#/">
@@ -197,6 +204,11 @@ export default function App() {
                 <small className="verified"><ShieldCheck size={12} /> {session.identity?.user_id}{session.identity?.institution_id ? " · " + session.identity.institution_id : ""}</small>
               </div>
             </div>
+            {moneyLeft > 0 && (
+              <div className="session-timer money" title="Money actions confirmed by email code">
+                <LockKeyholeOpen size={13} /> Money actions unlocked · {Math.floor(moneyLeft / 60)}:{String(moneyLeft % 60).padStart(2, "0")}
+              </div>
+            )}
             <div className={"session-timer" + (left < 300 ? " soon" : "")} title={"Session " + session.sessionId}>
               <Timer size={13} /> {portal.name} · expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
             </div>

@@ -11,6 +11,7 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.api.ml import get_inference_adapter
 from backend.auth.dependencies import get_current_user, require_roles
+from backend.auth.stepup import require_step_up
 from backend.core.config import settings
 from backend.core.logging import correlation_id_ctx
 from backend.core.schemas import (
@@ -784,6 +785,7 @@ def accept_terms_from_ui(
 def fund_escrow_from_ui(
     loan_id: str,
     user: UserContext = Depends(require_roles(Role.LENDER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> ChainActionResult:
@@ -926,6 +928,7 @@ def review_authorization(
     loan_id: str,
     payload: AuthorizationReviewRequest,
     user: UserContext = Depends(require_roles(Role.LENDER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     prop = (
@@ -1000,6 +1003,7 @@ def fund_escrow(
     loan_id: str,
     payload: EscrowFundRequest,
     user: UserContext = Depends(require_roles(Role.LENDER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> ChainActionResult:
@@ -1037,6 +1041,7 @@ def disburse_loan(
     loan_id: str,
     payload: DisburseRequest,
     user: UserContext = Depends(require_roles(Role.LENDER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> ChainActionResult:
@@ -1082,6 +1087,7 @@ def record_repayment(
     loan_id: str,
     payload: RepaymentRequest,
     user: UserContext = Depends(require_roles(Role.BORROWER)),
+    _step_up: UserContext = Depends(require_step_up),
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> ChainActionResult:
