@@ -14,13 +14,13 @@ Start the following in separate terminals, in order. Keep all services on loopba
     npm --prefix blockchain run deploy
     python -m uvicorn backend.chain.demo:app --port 8013
 
-    npm --prefix frontend run dev
+    VITE_API_URL=/api npm --prefix frontend run dev
 
-Visit http://localhost:5173. Choose borrower, apply with synthetic values, upload a synthetic PDF, request assessment. Use the role selector and open the same application each time. A lender can reject with a reason or approve. The borrower accepts the displayed principal-only terms, the lender funds escrow and releases, then the borrower repays. The auditor can verify history and test a changed copy. Admin is read-only. Refresh to see other sessions.
+Without VITE_API_URL the UI uses in-memory browser fixtures and never contacts the chain. Set VITE_API_URL=/api in frontend/.env.local if your shell cannot set it inline. Visit http://localhost:5173. Choose borrower, apply with synthetic values, upload a synthetic PDF, request assessment. Use the role selector and open the same application each time. A lender can reject with a reason or approve. The borrower accepts the displayed principal-only terms, the lender funds escrow and releases, then the borrower repays. The auditor can verify history and test a changed copy. Admin is read-only. Refresh to see other sessions.
 
 ## Verification
 
-Run npm --prefix blockchain test against the running chain for independent deployment and state tests. See ../contract-tests/run.txt. Run npm --prefix frontend run build for type checking and bundling. For the browser test install playwright and reportlab with pip, run playwright install chromium and execute smoke.py from a fresh temporary directory with the three services running. It creates sample.pdf, desktop.png and phone.png there.
+Run npm --prefix blockchain test against the running chain for independent deployment and state tests. See ../contract-tests/run.txt. Run npm --prefix frontend run build for type checking and bundling. For the browser test install playwright and reportlab with pip, run playwright install chromium and execute smoke.py from a fresh temporary directory with the three services running. Set TRUSTLEND_URL if Vite is on a different port. It creates sample.pdf, desktop.png and phone.png there.
 
 ## Handoff and limits
 
