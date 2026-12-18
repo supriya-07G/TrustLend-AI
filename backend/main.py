@@ -1,9 +1,12 @@
-"""FastAPI application entrypoint with lifecycle, correlation IDs, and readiness checks."""
+"""FastAPI application entrypoint with lifecycle, correlation IDs, readiness, and unified UI serving."""
 
+from pathlib import Path
 import uuid
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from backend.api.admin import router as admin_router
@@ -14,6 +17,8 @@ from backend.core.logging import configure_logging, correlation_id_ctx
 from backend.db.database import Base, SessionLocal, engine
 from backend.document_ai.router import router as document_ai_router
 from backend.ml.registry import model_registry
+
+FRONTEND_DIST = Path(__file__).resolve().parents[1] / "frontend" / "dist"
 
 
 @asynccontextmanager
@@ -52,18 +57,27 @@ async def correlation_id_middleware(request: Request, call_next):
         correlation_id_ctx.reset(token)
 
 
+# Root routes (used by tests & direct API clients)
 app.include_router(loans_router)
 app.include_router(ml_router)
 app.include_router(admin_router)
 app.include_router(document_ai_router)
 
+# /api prefixed routes (used by unified single-origin frontend)
+app.include_router(loans_router, prefix="/api")
+app.include_router(ml_router, prefix="/api")
+app.include_router(admin_router, prefix="/api")
+app.include_router(document_ai_router, prefix="/api")
+
 
 @app.get("/health", tags=["system"])
+@app.get("/api/health", tags=["system"])
 def health_check() -> dict[str, str]:
     return {"status": "ok", "env": settings.app_env}
 
 
 @app.get("/ready", tags=["system"])
+@app.get("/api/ready", tags=["system"])
 def readiness_check() -> dict:
     db_ok = False
     try:
@@ -77,3 +91,15 @@ def readiness_check() -> dict:
         "database": "READY" if db_ok else "UNAVAILABLE",
         "models": model_registry.readiness_summary(),
     }
+
+
+if (FRONTEND_DIST / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="assets")
+
+
+@app.get("/", include_in_schema=False)
+def serve_frontend_index():
+    index = FRONTEND_DIST / "index.html"
+    if index.exists():
+        return FileResponse(index)
+    return {"message": "TrustLend AI API is running. Build frontend/dist to serve UI at /."}
