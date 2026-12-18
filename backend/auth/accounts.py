@@ -40,6 +40,8 @@ class Account:
     salt: bytes = b""
     password_hash: bytes = b""
 
+    active: bool = True
+
     def check_password(self, password: str) -> bool:
         return hmac.compare_digest(_hash(password, self.salt), self.password_hash)
 
@@ -167,8 +169,14 @@ class RevokedSessions:
 revoked = RevokedSessions()
 
 
+def lookup(email: str) -> Optional[Account]:
+    from backend.auth.registration import lookup as registered
+    key = email.strip().lower()
+    return ACCOUNTS.get(key) or registered(key)
+
+
 def authenticate(email: str, password: str) -> Optional[Account]:
-    account = ACCOUNTS.get(email.strip().lower())
+    account = lookup(email)
     if account is None:
         _DUMMY.check_password(password)
         return None

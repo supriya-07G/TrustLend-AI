@@ -33,8 +33,8 @@ def _code(client, challenge_id):
     return re.search(r"\b(\d{6})\b", mail["text"]).group(1)
 
 
-def _full_login(client, email, portal="borrower"):
-    ch = _login(client, email, portal=portal).json()
+def _full_login(client, email, portal="borrower", password=PW):
+    ch = _login(client, email, password=password, portal=portal).json()
     assert ch["mfa_required"] is True and "token" not in ch
     r = client.post("/auth/verify-otp", json={"challenge_id": ch["challenge_id"], "code": _code(client, ch["challenge_id"])})
     assert r.status_code == 200, r.text
@@ -303,3 +303,32 @@ def test_demo_tokens_can_be_switched_off(monkeypatch):
         # Real portal sign-in (password + email code) still works.
         token = _full_login(client, "admin@trustlend.demo", portal="admin").json()["token"]
         assert client.get("/auth/session", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+
+@pytest.mark.parametrize("portal", ["borrower", "lender", "auditor", "admin"])
+def test_new_registration(portal):
+    from uuid import uuid4
+    from backend.auth.registration import approve
+    email = f"{uuid4().hex}@example.test"
+    data = dict(portal=portal, name="Test Person", email=email, password="Example-1234-Test")
+    with TestClient(app) as client:
+        assert client.post("/auth/register", json={**data, "active": True}).status_code == 422
+        assert client.post("/auth/register", json={**data, "password": "weak"}).status_code == 422
+        challenge = client.post("/auth/register", json=data).json()
+        cid = challenge["challenge_id"]
+        proof = dict(challenge_id=cid, code=_code(client, cid))
+        assert client.post("/auth/verify-otp", json=proof).status_code == 410
+        assert accounts.lookup(email) is None
+        result = client.post("/auth/register/verify", json=proof)
+        assert result.json()["status"] == ("active" if portal == "borrower" else "pending")
+        assert client.post("/auth/register/verify", json=proof).status_code == 410
+        assert client.post("/auth/register", json={**data, "email": email.upper()}).status_code == 409
+        assert email not in client.get("/auth/portals").text
+        if portal != "borrower":
+            assert _login(client, email, data["password"], portal).status_code == 403
+            with pytest.raises(ValueError):
+                approve(email, "borrower")
+            approve(email, portal)
+        response = _full_login(client, email, portal, data["password"]).json()
+        assert response["user"]["role"] == portal
+        assert response["user"]["user_id"].startswith(portal + "_")
