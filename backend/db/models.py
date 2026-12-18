@@ -41,6 +41,8 @@ class LoanProductORM(Base):
     max_amount = Column(Numeric(18, 2), nullable=False, default=Decimal("500000.00"))
     max_tenure_months = Column(Integer, nullable=False, default=60)
     interest_rate_bps = Column(Integer, nullable=False, default=850)
+    # Negotiation floor: no counter-proposal or offer may go below this rate.
+    base_rate_bps = Column(Integer, nullable=True)
     active = Column(Boolean, nullable=False, default=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
 
@@ -68,6 +70,7 @@ class LoanApplicationORM(Base):
     monthly_income = Column(Numeric(18, 2), nullable=False)
     repayment_history = Column(JSON, nullable=False, default=dict)
     purpose = Column(String(200), nullable=False, default="working_capital")
+    product_id = Column(String(64), nullable=True, index=True)
     document_ids = Column(JSON, nullable=False, default=list)
     document_cids = Column(JSON, nullable=False, default=list)
     status = Column(String(32), nullable=False, default="SUBMITTED", index=True)
@@ -261,3 +264,73 @@ class ProcessedEventORM(Base):
     event_id = Column(String(64), nullable=False, index=True)
     consumer_name = Column(String(64), nullable=False)
     processed_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class BorrowerCreditLimitORM(Base):
+    """Maximum total exposure a borrower may carry across all open loans (INR, Numeric)."""
+
+    __tablename__ = "borrower_credit_limits"
+
+    borrower_id = Column(String(64), primary_key=True)
+    limit_amount = Column(Numeric(18, 2), nullable=False)
+    updated_by = Column(String(64), nullable=False)
+    updated_role = Column(String(32), nullable=False)
+    reason = Column(Text, nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class BorrowerLimitChangeORM(Base):
+    """Append-only history of every limit change (who, when, why, old -> new)."""
+
+    __tablename__ = "borrower_limit_changes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    borrower_id = Column(String(64), nullable=False, index=True)
+    old_amount = Column(Numeric(18, 2), nullable=True)
+    new_amount = Column(Numeric(18, 2), nullable=False)
+    changed_by = Column(String(64), nullable=False)
+    changed_role = Column(String(32), nullable=False)
+    reason = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class PlatformSettingORM(Base):
+    """Admin-tunable runtime settings (e.g. email code lifetime), persisted across restarts."""
+
+    __tablename__ = "platform_settings"
+
+    key = Column(String(64), primary_key=True)
+    value = Column(String(256), nullable=False)
+    updated_by = Column(String(64), nullable=False)
+    updated_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class PlatformSettingChangeORM(Base):
+    """Append-only log of setting changes."""
+
+    __tablename__ = "platform_setting_changes"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    key = Column(String(64), nullable=False, index=True)
+    old_value = Column(String(256), nullable=True)
+    new_value = Column(String(256), nullable=False)
+    changed_by = Column(String(64), nullable=False)
+    reason = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+
+
+class UserAccountORM(Base):
+    """Self-registered portal accounts (borrowers). Password kept only as PBKDF2 salt + hash."""
+
+    __tablename__ = "user_accounts"
+
+    user_id = Column(String(64), primary_key=True)
+    email = Column(String(254), nullable=False, unique=True, index=True)
+    name = Column(String(80), nullable=False)
+    business_name = Column(String(120), nullable=False)
+    city = Column(String(60), nullable=True)
+    role = Column(String(32), nullable=False, default="borrower")
+    password_salt = Column(String(64), nullable=False)
+    password_hash = Column(String(128), nullable=False)
+    email_verified_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_utcnow)

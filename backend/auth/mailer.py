@@ -187,27 +187,34 @@ def send(key: str, to: str, subject: str, text: str, html: str) -> SentMail:
 
 def otp_email(name: str, code: str, portal_label: str, minutes: int, purpose: str = "login",
               window_minutes: int = 10) -> tuple[str, str, str]:
-    if purpose == "step_up":
+    expiry = minutes if isinstance(minutes, str) else f"{minutes} minutes"
+    if purpose == "register":
+        subject = f"{code} verifies your new TrustLend AI account"
+        lead = "Use this code to verify your email and finish creating your TrustLend AI borrower account."
+    elif purpose == "step_up":
         subject = f"{code} confirms your TrustLend AI money action"
-        lead = (f"Use this code to confirm a money action (escrow funding, disbursement, repayment or "
-                f"authorisation). It unlocks money actions for {window_minutes} minutes in this session.")
+        lead = (f"Use this code to confirm a money action (escrow funding, disbursement, repayment, "
+                f"authorisation, or a credit-limit or security-setting change). It unlocks money actions for {window_minutes} minutes in this session.")
     else:
         subject = f"{code} is your TrustLend AI sign-in code"
         lead = f"Use this code to finish signing in to the <b>{portal_label}</b>."
-    intro = (f"{lead}\n\nYour code:" if purpose == "step_up"
+    intro = (f"{lead}\n\nYour code:" if purpose in ("step_up", "register")
              else f"Your TrustLend AI verification code for the {portal_label} is:")
     text = (
         f"Hi {name},\n\n{intro}\n\n"
         f"    {code}\n\n"
-        f"It expires in {minutes} minutes and can be used once.\n\n"
-        "If this wasn't you, do not share the code and sign out of TrustLend AI. If you did not try to sign in, "
-        "your password may be known to someone else, so change it.\n\n"
+        f"It expires in {expiry} and can be used once.\n\n"
+        + ("If you didn't sign up, ignore this email. No account is created without this code.\n\n" if purpose == "register" else
+           "If this wasn't you, do not share the code and sign out of TrustLend AI. If you did not try to sign in, "
+           "your password may be known to someone else, so change it.\n\n") +
         "TrustLend AI never asks for this code by phone, chat or email.\n"
         "- TrustLend AI security\n"
     )
     spaced = " ".join(code)
+    footer = ("If you didn't sign up, ignore this email. No account is created without this code." if purpose == "register"
+              else "If this wasn't you, ignore this email. Your password was entered correctly, so consider changing it.")
     name = html_escape(name)
-    lead = lead if purpose == "step_up" else f"Use this code to finish signing in to the <b>{html_escape(portal_label)}</b>."
+    lead = lead if purpose in ("step_up", "register") else f"Use this code to finish signing in to the <b>{html_escape(portal_label)}</b>."
     html = f"""<!doctype html><html><body style="margin:0;background:#05070f;font-family:Segoe UI,Arial,sans-serif;color:#e8eeff">
 <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 12px"><tr><td align="center">
 <table width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#0e1428;border:1px solid #26305a;border-radius:16px;padding:32px">
@@ -217,7 +224,7 @@ def otp_email(name: str, code: str, portal_label: str, minutes: int, purpose: st
 <tr><td align="center" style="padding:26px 0">
 <div style="display:inline-block;font-family:Consolas,monospace;font-size:34px;letter-spacing:10px;font-weight:700;color:#00e5ff;background:#05070f;border:1px solid #00e5ff55;border-radius:12px;padding:14px 22px">{spaced}</div>
 </td></tr>
-<tr><td style="font-size:13px;color:#8b97b8">Expires in {minutes} minutes. Single use.</td></tr>
-<tr><td style="padding-top:18px;font-size:13px;color:#8b97b8;border-top:1px solid #26305a">If this wasn't you, ignore this email. Your password was entered correctly, so consider changing it. TrustLend AI never asks for this code by phone, chat or email.</td></tr>
+<tr><td style="font-size:13px;color:#8b97b8">Expires in {expiry}. Single use.</td></tr>
+<tr><td style="padding-top:18px;font-size:13px;color:#8b97b8;border-top:1px solid #26305a">{footer} TrustLend AI never asks for this code by phone, chat or email.</td></tr>
 </table></td></tr></table></body></html>"""
     return subject, text, html

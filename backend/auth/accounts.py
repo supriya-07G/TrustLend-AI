@@ -45,8 +45,15 @@ class Account:
 
 
 _SPECS = [
-    ("ananya.rao@borrower.demo", "Ananya Rao", "Borrower · small business owner", "borrower_001", Role.BORROWER, "borrower", None, []),
-    ("vikram.shah@borrower.demo", "Vikram Shah", "Second borrower", "borrower_002", Role.BORROWER, "borrower2", None, []),
+    # Fictional Indian businesses (synthetic demo data, no real KYC).
+    ("ananya.rao@borrower.demo", "Ananya Rao", "Rao Precision Auto Components · Pune", "borrower_001", Role.BORROWER, "borrower", None, []),
+    ("vikram.shah@borrower.demo", "Vikram Shah", "Shah Textiles & Exports · Surat", "borrower_002", Role.BORROWER, "borrower2", None, []),
+    ("farhan.qureshi@borrower.demo", "Farhan Qureshi", "Qureshi Cold Chain Logistics · Nagpur", "borrower_003", Role.BORROWER, "borrower3", None, []),
+    ("lakshmi.iyer@borrower.demo", "Lakshmi Iyer", "Annapurna Millet Foods LLP · Coimbatore", "borrower_004", Role.BORROWER, "borrower4", None, []),
+    ("harpreet.gill@borrower.demo", "Harpreet Gill", "Gill Agro Implements · Ludhiana", "borrower_005", Role.BORROWER, "borrower5", None, []),
+    ("neha.kulkarni@borrower.demo", "Dr. Neha Kulkarni", "CareFirst Diagnostics · Indore", "borrower_006", Role.BORROWER, "borrower6", None, []),
+    ("arjun.menon@borrower.demo", "Arjun Menon", "Malabar Spice Exports · Kochi", "borrower_007", Role.BORROWER, "borrower7", None, []),
+    ("sneha.das@borrower.demo", "Sneha Das", "Brightpath Software Services · Kolkata", "borrower_008", Role.BORROWER, "borrower8", None, []),
     ("priya.menon@bankissuing.demo", "Priya Menon", "Credit officer (maker)", "lender_maker_001", Role.LENDER, "maker",
      "bank_issuing", [InstitutionRole.ISSUING_OFFICER.value, InstitutionRole.MAKER.value]),
     ("rahul.iyer@bankissuing.demo", "Rahul Iyer", "Authoriser (checker)", "lender_checker_001", Role.LENDER, "checker",
@@ -173,3 +180,87 @@ def authenticate(email: str, password: str) -> Optional[Account]:
         _DUMMY.check_password(password)
         return None
     return account if account.check_password(password) else None
+
+
+# ---------------------------------------------------------------- self-registration (borrowers only)
+_COMMON = {"password", "password1", "password123", "qwerty123", "letmein123", "welcome123", "trustlend",
+           "trustlend123", "admin12345", "india12345", "iloveyou12"}
+PENDING_TTL = 15 * 60
+
+
+def password_problems(password: str, email: str, name: str) -> list[str]:
+    """Server-side strength rules (mirrored in the sign-up form)."""
+    out = []
+    if len(password) < 10:
+        out.append("at least 10 characters")
+    if not any(c.islower() for c in password) or not any(c.isupper() for c in password):
+        out.append("upper and lower case letters")
+    if not any(c.isdigit() for c in password):
+        out.append("a number")
+    if not any(not c.isalnum() for c in password):
+        out.append("a symbol")
+    low = password.lower()
+    local = email.split("@")[0].lower()
+    if low in _COMMON or (len(local) >= 4 and local in low) or any(len(p) >= 4 and p.lower() in low for p in name.split()):
+        out.append("not your name, email or a common password")
+    return out
+
+
+class PendingRegistrations:
+    """Accounts waiting for their email code. Nothing is stored permanently until verified."""
+
+    def __init__(self) -> None:
+        self._items: dict[str, tuple[Account, str, Optional[str], float]] = {}
+        self._lock = threading.Lock()
+
+    def put(self, acc: Account, business: str, city: Optional[str]) -> None:
+        with self._lock:
+            now = time.time()
+            if len(self._items) > 5000:
+                self._items = {k: v for k, v in self._items.items() if now - v[3] < PENDING_TTL}
+            self._items[acc.email] = (acc, business, city, now)
+
+    def get(self, email: str) -> Optional[tuple[Account, str, Optional[str]]]:
+        with self._lock:
+            v = self._items.get(email)
+            if not v or time.time() - v[3] > PENDING_TTL:
+                return None
+            return v[0], v[1], v[2]
+
+    def pop(self, email: str) -> None:
+        with self._lock:
+            self._items.pop(email, None)
+
+    def clear(self) -> None:
+        with self._lock:
+            self._items.clear()
+
+
+pending = PendingRegistrations()
+
+
+def new_borrower(email: str, name: str, business: str, city: Optional[str], password: str) -> Account:
+    salt = os.urandom(16)
+    title = f"{business} · {city}" if city else business
+    uid = f"borrower_{os.urandom(5).hex()}"
+    return Account(email, name, title, uid, Role.BORROWER, "registered", None, [], salt, _hash(password, salt))
+
+
+def to_row(acc: Account, business: str, city: Optional[str]):
+    from backend.db.models import UserAccountORM
+    return UserAccountORM(user_id=acc.user_id, email=acc.email, name=acc.name, business_name=business, city=city,
+                          role=acc.role.value, password_salt=acc.salt.hex(), password_hash=acc.password_hash.hex())
+
+
+def load_registered(db) -> int:
+    """Put verified self-registered accounts back into the login table after a restart."""
+    from backend.db.models import UserAccountORM
+    n = 0
+    for r in db.query(UserAccountORM).all():
+        if r.email in ACCOUNTS:
+            continue
+        title = f"{r.business_name} · {r.city}" if r.city else r.business_name
+        ACCOUNTS[r.email] = Account(r.email, r.name, title, r.user_id, Role(r.role), "registered", None, [],
+                                    bytes.fromhex(r.password_salt), bytes.fromhex(r.password_hash))
+        n += 1
+    return n

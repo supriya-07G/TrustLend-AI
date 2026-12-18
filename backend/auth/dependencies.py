@@ -14,6 +14,12 @@ from backend.auth.accounts import revoked
 DEMO_USERS: dict[str, UserContext] = {
     "demo-borrower-token": UserContext(user_id="borrower_001", role=Role.BORROWER),
     "demo-borrower-2-token": UserContext(user_id="borrower_002", role=Role.BORROWER),
+    "demo-borrower-3-token": UserContext(user_id="borrower_003", role=Role.BORROWER),
+    "demo-borrower-4-token": UserContext(user_id="borrower_004", role=Role.BORROWER),
+    "demo-borrower-5-token": UserContext(user_id="borrower_005", role=Role.BORROWER),
+    "demo-borrower-6-token": UserContext(user_id="borrower_006", role=Role.BORROWER),
+    "demo-borrower-7-token": UserContext(user_id="borrower_007", role=Role.BORROWER),
+    "demo-borrower-8-token": UserContext(user_id="borrower_008", role=Role.BORROWER),
     "demo-lender-token": UserContext(
         user_id="lender_maker_001",
         role=Role.LENDER,

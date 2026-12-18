@@ -12,6 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from backend.api.ml import get_inference_adapter
 from backend.auth.dependencies import get_current_user, require_roles
 from backend.auth.stepup import require_step_up
+from backend.services import credit_limits, pricing
 from backend.core.config import settings
 from backend.core.logging import correlation_id_ctx
 from backend.core.schemas import (
@@ -45,6 +46,7 @@ from backend.db.models import (
     AuditEventORM,
     AuditorAdvisoryORM,
     AuthorizationProposalORM,
+    LoanProductORM,
     BankParticipationORM,
     DisputeORM,
     DocumentRecordORM,
@@ -233,6 +235,17 @@ def create_loan(
     db: Session = Depends(get_db),
     chain: BlockchainAdapter = Depends(get_p3_blockchain_adapter),
 ) -> LoanApplicationResponse:
+    if payload.product_id:
+        prod = db.query(LoanProductORM).filter(LoanProductORM.product_id == payload.product_id).first()
+        if not prod or not prod.active:
+            raise HTTPException(status_code=422, detail="Unknown or inactive loan product")
+        if not (Decimal(prod.min_amount) <= payload.requested_amount <= Decimal(prod.max_amount)):
+            raise HTTPException(status_code=422, detail=f"{prod.name} allows INR {prod.min_amount:,} to INR {prod.max_amount:,}")
+        if payload.tenure_months > prod.max_tenure_months:
+            raise HTTPException(status_code=422, detail=f"{prod.name} allows up to {prod.max_tenure_months} months")
+    over = credit_limits.check(db, user.user_id, payload.requested_amount)
+    if over:
+        raise HTTPException(status_code=422, detail=over)
     loan_id = f"loan_{uuid.uuid4().hex[:10]}"
     chain_tx: Optional[str] = None
     if settings.chain_enabled:
@@ -255,6 +268,7 @@ def create_loan(
         monthly_income=payload.monthly_income,
         repayment_history=payload.repayment_history.model_dump(mode="json"),
         purpose=payload.purpose,
+        product_id=payload.product_id,
         status=LoanStatus.SUBMITTED.value,
         internal_state=InternalWorkflowState.RISK_ASSESSMENT_PENDING.value,
         outstanding_balance=Decimal("0.00"),
@@ -687,6 +701,10 @@ def decide_loan(
         assert_public_transition(LoanStatus(row.status), target)
     except InvalidStateTransitionError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if target == LoanStatus.APPROVED:
+        over = credit_limits.check(db, row.borrower_id, Decimal(row.requested_amount), exclude_loan=loan_id)
+        if over:
+            raise HTTPException(status_code=409, detail=f"Cannot approve. {over}")
 
     chain_tx: Optional[str] = None
     if settings.chain_enabled:
@@ -816,6 +834,12 @@ def create_offer(
     if not row:
         raise HTTPException(status_code=404, detail="Loan not found")
     assert_loan_access(db, row, user)
+    over = credit_limits.check(db, row.borrower_id, Decimal(payload.approved_amount), exclude_loan=loan_id)
+    if over:
+        raise HTTPException(status_code=409, detail=f"Offer exceeds the borrower's limit. {over}")
+    low = pricing.below_floor_message(payload.interest_rate_bps, pricing.floor_for(db, row))
+    if low:
+        raise HTTPException(status_code=422, detail=low)
 
     db.query(LoanOfferORM).filter(LoanOfferORM.loan_id == loan_id).update({"status": "SUPERSEDED"})
     offer_id = f"off_{uuid.uuid4().hex[:10]}"
@@ -1283,6 +1307,10 @@ def create_negotiation(
     if not row:
         raise HTTPException(status_code=404, detail="Loan not found")
     assert_loan_access(db, row, user)
+    if payload.proposed_rate_bps is not None:
+        low = pricing.below_floor_message(payload.proposed_rate_bps, pricing.floor_for(db, row))
+        if low:
+            raise HTTPException(status_code=422, detail=low)
     neg_id = f"neg_{uuid.uuid4().hex[:10]}"
     db.add(
         NegotiationORM(
@@ -1332,6 +1360,10 @@ def respond_negotiation(
         raise HTTPException(status_code=409, detail=f"Negotiation is already {neg.status}")
     if neg.proposer_id == user.user_id:
         raise HTTPException(status_code=403, detail="The proposer cannot respond to their own proposal")
+    if payload.action == "ACCEPT" and neg.proposed_rate_bps is not None and row is not None:
+        low = pricing.below_floor_message(neg.proposed_rate_bps, pricing.floor_for(db, row))
+        if low:
+            raise HTTPException(status_code=409, detail=f"Cannot accept. {low}")
     neg.status = {"ACCEPT": "ACCEPTED", "COUNTER": "COUNTERED", "REJECT": "REJECTED"}[payload.action]
     db.commit()
     record_audit_event(
@@ -1659,3 +1691,17 @@ def get_trust_passport(
         ],
         "audit_verification": audit_status,
     }
+
+
+@router.get("/loans/{loan_id}/pricing")
+def get_loan_pricing(
+    loan_id: str,
+    user: UserContext = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Base (floor) rate for negotiation and offers on this loan."""
+    row = db.query(LoanApplicationORM).filter(LoanApplicationORM.loan_id == loan_id).first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Loan not found")
+    assert_loan_access(db, row, user)
+    return pricing.floor_for(db, row)

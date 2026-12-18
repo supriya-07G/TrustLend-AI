@@ -131,6 +131,7 @@ export interface PortalsResponse {
   max_failed_attempts: number;
   lockout_seconds: number;
   demo_password_hint: string | null;
+  registration_open?: boolean;
   second_factor?: { method: string; delivery: "smtp" | "resend" | "brevo" | "sendgrid" | "demo-inbox"; code_ttl_seconds: number; max_attempts: number };
   portals: PortalInfo[];
 }
@@ -149,7 +150,7 @@ export const getPortals = () => api<PortalsResponse>("/auth/portals", { asToken:
 
 export interface OtpChallenge {
   mfa_required: true;
-  purpose?: "login" | "step_up";
+  purpose?: "login" | "step_up" | "register";
   method: "email_otp";
   challenge_id: string;
   sent_to: string;
@@ -167,6 +168,14 @@ export function login(email: string, password: string, portal: PortalKey) {
 /** Step 2: the 6-digit code from the email. Returns the signed session. */
 export function verifyOtp(challenge_id: string, code: string) {
   return api<LoginResult>("/auth/verify-otp", { body: { challenge_id, code }, asToken: "" });
+}
+export interface RegisterBody { name: string; business_name: string; city?: string; email: string; password: string }
+/** Borrower sign-up step 1: details + password. Emails a code; no account exists until it is verified. */
+export function register(body: RegisterBody) {
+  return api<OtpChallenge>("/auth/register", { body, asToken: "" });
+}
+export function registerVerify(challenge_id: string, code: string) {
+  return api<LoginResult>("/auth/register/verify", { body: { challenge_id, code }, asToken: "" });
 }
 export function resendOtp(challenge_id: string) {
   return api<OtpChallenge>("/auth/resend-otp", { body: { challenge_id }, asToken: "" });

@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-OTP_TTL_SECONDS = int(os.getenv("OTP_TTL_SECONDS", "300"))
+OTP_TTL_SECONDS = int(os.getenv("OTP_TTL_SECONDS", "180"))
 OTP_MAX_ATTEMPTS = 5
 OTP_RESEND_COOLDOWN = 30
 OTP_MAX_SENDS = 4

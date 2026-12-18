@@ -19,8 +19,10 @@ export default function Apply() {
   const [products, setProducts] = useState<any[]>([]);
   const [productId, setProductId] = useState("");
   const [touched, setTouched] = useState(false);
+  const [limit, setLimit] = useState<any>(null);
   const toast = useToast();
   useEffect(() => {
+    api("/credit-limits/me").then(setLimit).catch(() => setLimit(null));
     api("/admin/loan-products").then((ps) => setProducts(ps.filter((p: any) => p.active))).catch(() => setProducts([]));
   }, []);
   const product = products.find((p) => p.product_id === productId);
@@ -39,10 +41,12 @@ export default function Apply() {
     if (product) {
       if (num("requested_amount") < Number(product.min_amount) || num("requested_amount") > Number(product.max_amount))
         e.requested_amount = `${product.name} allows ${inr(product.min_amount)} – ${inr(product.max_amount)}.`;
+    if (!e.requested_amount && limit && num("requested_amount") > Number(limit.available_amount))
+      e.requested_amount = `Above your available borrowing limit (${inr(limit.available_amount)} of ${inr(limit.limit_amount)}).`;
       if (num("tenure_months") > product.max_tenure_months) e.tenure_months = `${product.name} allows up to ${product.max_tenure_months} months.`;
     }
     return e;
-  }, [f, product]);
+  }, [f, product, limit]);
 
   const amt = Number(f.requested_amount) || 0, n = Number(f.tenure_months) || 0, inc = Number(f.monthly_income) || 0;
   const rate = product ? product.interest_rate_bps / 10000 / 12 : 0.11 / 12;
@@ -60,6 +64,7 @@ export default function Apply() {
         monthly_income: f.monthly_income,
         purpose: f.purpose,
         issuing_institution_id: f.issuing_institution_id,
+        product_id: productId || undefined,
         repayment_history: {
           on_time_payments: Number(f.on_time_payments),
           late_payments: Number(f.late_payments),
@@ -115,6 +120,7 @@ export default function Apply() {
             </Field>
             <Field label="Requested amount (₹)" error={err("requested_amount")}>
               <input inputMode="numeric" value={f.requested_amount} onChange={set("requested_amount")} placeholder="e.g. 250000" />
+              {limit && <small className="muted">Available to borrow: <b className="ok-text">{inr(limit.available_amount)}</b> of your {inr(limit.limit_amount)} limit</small>}
             </Field>
             <Field label="Tenure (months)" error={err("tenure_months")}>
               <input inputMode="numeric" value={f.tenure_months} onChange={set("tenure_months")} placeholder="e.g. 24" />

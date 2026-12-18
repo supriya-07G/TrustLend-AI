@@ -5,6 +5,7 @@ import { useSession, navigate } from "../app";
 import { CountUp } from "../fx";
 import { Card, Empty, Hash, Spinner, Status, Btn } from "../ui";
 import { progressOf } from "./lifecycle";
+import { MyLimitCard } from "./Limits";
 
 const FILTERS = ["ALL", "SUBMITTED", "UNDER_REVIEW", "APPROVED", "ACTIVE", "CLOSED", "DISPUTED", "REJECTED"];
 
@@ -67,6 +68,8 @@ export default function Dashboard() {
         <Stat icon={<CheckCircle2 />} label="Approved / active" value={stats.approved + stats.active} tone="ok" />
         <Stat icon={<Wallet />} label="Outstanding on-chain" value={stats.outstanding} money tone="violet" />
       </div>
+
+      {role === "borrower" && <MyLimitCard />}
 
       <div className="grid-2-1">
         <Card title="Loan applications" icon={<Layers size={18} />} sub={`${shown.length} shown · scoped by your role and institution on the server`}

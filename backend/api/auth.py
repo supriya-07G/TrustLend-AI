@@ -11,6 +11,8 @@ from pydantic import BaseModel, Field, field_validator
 
 from backend.auth import accounts, mailer, otp, stepup
 from backend.auth.dependencies import get_current_user
+from backend.db.database import get_db
+from sqlalchemy.orm import Session
 from backend.core.config import settings
 from backend.core.schemas import Role, UserContext
 from backend.identity_proof.demo import issue as issue_ed25519, verify as verify_ed25519
@@ -27,6 +29,9 @@ PORTALS: dict[str, dict[str, Any]] = {
 }
 
 
+REGISTRATION_OPEN = os.getenv("ALLOW_SELF_REGISTRATION", "true").lower() in ("1", "true", "yes")
+
+
 class LoginRequest(BaseModel):
     email: str = Field(min_length=3, max_length=254)
     password: str = Field(min_length=1, max_length=256)
@@ -39,6 +44,26 @@ class LoginRequest(BaseModel):
         if not mailer._EMAIL_RE.match(v) or any(c in v for c in "\r\n<>,;\"'"):
             raise ValueError("Enter a valid email address")
         return v
+
+
+class RegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    business_name: str = Field(min_length=2, max_length=120)
+    city: Optional[str] = Field(default=None, max_length=60)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+    _valid_email = field_validator("email")(LoginRequest._valid_email.__func__)
+
+    @field_validator("name", "business_name", "city")
+    @classmethod
+    def _clean_text(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        v = " ".join(v.split())
+        if any(c in v for c in "<>{}\\\r\n\t") or any(ord(c) < 32 for c in v):
+            raise ValueError("Use letters, numbers and basic punctuation only")
+        return v or None
 
 
 class VerifyRequest(BaseModel):
@@ -128,6 +153,7 @@ def list_portals() -> dict[str, Any]:
         "lockout_seconds": accounts.LOCKOUT_SECONDS,
         # Only reveal the password hint while the published demo default is in use.
         "demo_password_hint": accounts.DEFAULT_DEMO_PASSWORD if default_pw else None,
+        "registration_open": REGISTRATION_OPEN,
         "second_factor": {
             "method": "email_otp",
             "delivery": mailer.delivery_channel(),  # channel for real addresses
@@ -142,8 +168,9 @@ def list_portals() -> dict[str, Any]:
                 "accounts": [
                     {"email": a.email, "name": a.name, "title": a.title}
                     for a in accounts.ACCOUNTS.values()
-                    if a.role == p["role"]
+                    if a.role == p["role"] and a.persona_key != "registered"  # never list real sign-ups
                 ],
+                "self_registration": REGISTRATION_OPEN and p["role"] == Role.BORROWER,
             }
             for key, p in PORTALS.items()
         ],
@@ -192,9 +219,15 @@ def login(body: LoginRequest, request: Request) -> dict[str, Any]:
     return _challenge_response(acc, ch)
 
 
+def ttl_label(seconds: int) -> str:
+    m, s = divmod(int(seconds), 60)
+    parts = ([f"{m} minute{'s' if m != 1 else ''}"] if m else []) + ([f"{s} seconds"] if s else [])
+    return " ".join(parts) or "1 minute"
+
+
 def _send_code(acc: accounts.Account, ch: otp.Challenge, code: str) -> None:
     subject, text, html = mailer.otp_email(
-        acc.name, code, PORTALS[ch.portal]["label"], max(1, otp.OTP_TTL_SECONDS // 60),
+        acc.name, code, PORTALS[ch.portal]["label"], ttl_label(otp.OTP_TTL_SECONDS),
         purpose=ch.purpose, window_minutes=max(1, stepup.STEP_UP_WINDOW_SECONDS // 60),
     )
     try:
@@ -223,7 +256,12 @@ def _challenge_response(acc: accounts.Account, ch: otp.Challenge) -> dict[str, A
 
 def _get_challenge(cid: str, purpose: Optional[str] = None) -> tuple[otp.Challenge, accounts.Account]:
     ch = otp.challenges.get(cid)
-    acc = accounts.ACCOUNTS.get(ch.email) if ch else None
+    acc = None
+    if ch and ch.purpose == "register":
+        p = accounts.pending.get(ch.email)
+        acc = p[0] if p else None
+    elif ch:
+        acc = accounts.ACCOUNTS.get(ch.email)
     if not ch or not acc or (purpose and ch.purpose != purpose):
         raise HTTPException(
             status_code=status.HTTP_410_GONE,
@@ -243,6 +281,10 @@ def verify_otp(body: VerifyRequest, request: Request) -> dict[str, Any]:
         raise _code_failed(acc, ch, left, ip)
 
     mailer.demo_inbox.drop(ch.challenge_id)
+    return _issue_session(acc)
+
+
+def _issue_session(acc: accounts.Account) -> dict[str, Any]:
     accounts.throttle.reset(acc.email)
     token = issue_ed25519(
         acc.user_id,
@@ -264,6 +306,49 @@ def verify_otp(body: VerifyRequest, request: Request) -> dict[str, Any]:
         "auth_methods": claims["amr"],
         "user": _public_user(acc),
     }
+
+
+@router.post("/register")
+def register(body: RegisterRequest, request: Request) -> dict[str, Any]:
+    """Borrower self-sign-up. Staff (lender, auditor, admin) accounts are created by an administrator."""
+    _require_demo_login()
+    if not REGISTRATION_OPEN:
+        raise HTTPException(status_code=403, detail="Self-registration is turned off. Ask your lender for an invite.")
+    ip = _client_ip(request)
+    _guard(body.email, ip)
+    weak = accounts.password_problems(body.password, body.email, body.name)
+    if weak:
+        raise HTTPException(status_code=422, detail="Password needs " + ", ".join(weak) + ".")
+    if body.email in accounts.ACCOUNTS:
+        accounts.ip_limiter.fail(ip)  # makes probing for registered emails expensive
+        raise HTTPException(status_code=409, detail="An account with this email already exists. Sign in instead.")
+    _send_cooldown(body.email, "register")
+    acc = accounts.new_borrower(body.email, body.name, body.business_name, body.city, body.password)
+    accounts.pending.put(acc, body.business_name, body.city)
+    ch, code = otp.challenges.create(acc.email, "borrower", purpose="register")
+    _send_code(acc, ch, code)
+    return _challenge_response(acc, ch)
+
+
+@router.post("/register/verify")
+def register_verify(body: VerifyRequest, request: Request, db: Session = Depends(get_db)) -> dict[str, Any]:
+    _require_demo_login()
+    ip = _client_ip(request)
+    ch, acc = _get_challenge(body.challenge_id, "register")
+    _guard(acc.email, ip)
+    ok, left = otp.challenges.check(ch, body.code)
+    if not ok:
+        raise _code_failed(acc, ch, left, ip)
+    p = accounts.pending.get(acc.email)
+    if acc.email in accounts.ACCOUNTS or p is None:
+        raise HTTPException(status_code=409, detail="This email was registered meanwhile. Sign in instead.")
+    _, business, city = p
+    db.add(accounts.to_row(acc, business, city))
+    db.commit()
+    accounts.ACCOUNTS[acc.email] = acc
+    accounts.pending.pop(acc.email)
+    mailer.demo_inbox.drop(ch.challenge_id)
+    return _issue_session(acc)
 
 
 @router.post("/resend-otp")
