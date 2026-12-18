@@ -37,3 +37,4 @@ Thumbs.db
 *.parquet
 *.zip
 !sample_documents/**
+sample_documents/__pycache__/

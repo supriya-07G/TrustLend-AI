@@ -1,0 +1,23 @@
+{
+  "income_proof": {
+    "required_fields": ["monthly_income"],
+    "fields": {
+      "monthly_income": {"type": "number", "description": "Monthly income amount in the document's stated currency"},
+      "pay_period": {"type": "string", "description": "Pay period, only when explicitly stated"}
+    }
+  },
+  "bank_statement": {
+    "required_fields": ["closing_balance"],
+    "fields": {
+      "closing_balance": {"type": "number", "description": "Statement closing or ending balance"},
+      "statement_period": {"type": "string", "description": "Statement period, only when explicitly stated"}
+    }
+  },
+  "loan_agreement": {
+    "required_fields": ["loan_amount", "tenure_months"],
+    "fields": {
+      "loan_amount": {"type": "number", "description": "Principal or loan amount"},
+      "tenure_months": {"type": "integer", "description": "Loan tenure in months"}
+    }
+  }
+}

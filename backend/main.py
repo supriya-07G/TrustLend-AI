@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.api.loans import router as loans_router
 from backend.core.config import settings
 from backend.db.database import Base, engine
+from backend.document_ai.router import router as document_ai_router
 
 Base.metadata.create_all(bind=engine)
 
@@ -24,6 +25,7 @@ app.add_middleware(
 )
 
 app.include_router(loans_router)
+app.include_router(document_ai_router)
 
 
 @app.get("/health", tags=["system"])

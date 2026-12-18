@@ -1,5 +1,6 @@
 """End-to-end backend integration tests for TrustLend AI (P1)."""
 
+import pymupdf as fitz
 from fastapi.testclient import TestClient
 
 from backend.main import app
@@ -8,6 +9,15 @@ client = TestClient(app)
 
 BORROWER_HEADERS = {"Authorization": "Bearer demo-borrower-token"}
 LENDER_HEADERS = {"Authorization": "Bearer demo-lender-token"}
+
+
+def make_pdf(text: str) -> bytes:
+    document = fitz.open()
+    page = document.new_page()
+    page.insert_text((72, 72), text, fontsize=12)
+    content = document.tobytes()
+    document.close()
+    return content
 
 
 def test_health():
@@ -30,7 +40,9 @@ def test_auth_required_and_rbac_enforced():
     assert res.status_code == 403
 
 
-def test_end_to_end_loan_lifecycle():
+def test_end_to_end_loan_lifecycle(monkeypatch):
+    monkeypatch.delenv("GROK_API_KEY", raising=False)
+
     # T02: Borrower submits loan
     create_res = client.post(
         "/loans",
@@ -61,7 +73,13 @@ def test_end_to_end_loan_lifecycle():
     # T04: Upload document & analyze
     upload_res = client.post(
         f"/loans/{loan_id}/documents/upload",
-        files={"file": ("income_proof.pdf", b"%PDF-1.4 synthetic", "application/pdf")},
+        files={
+            "file": (
+                "income_proof.pdf",
+                make_pdf("Monthly Income: INR 5,000"),
+                "application/pdf",
+            )
+        },
         headers=BORROWER_HEADERS,
     )
     assert upload_res.status_code == 200
@@ -73,6 +91,12 @@ def test_end_to_end_loan_lifecycle():
         headers=LENDER_HEADERS,
     )
     assert analyze_res.status_code == 200
+    analysis = analyze_res.json()
+    assert analysis["document_id"] == doc_id
+    assert analysis["extracted_fields"]["monthly_income"] == 5000.0
+    assert analysis["evidence"][0]["page"] == 1
+    assert analysis["validation_status"] == "REVIEW_REQUIRED"
+    assert "Grok is not configured" in analysis["summary"]
 
     # T06: Attempt disbursement before approval -> 409
     bad_disburse = client.post(

@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from backend.auth.dependencies import get_current_user, require_roles
 from backend.core.schemas import (
@@ -21,7 +22,6 @@ from backend.core.schemas import (
     RepaymentRequest,
     Role,
     UserContext,
-    ValidationStatus,
 )
 from backend.db.database import get_db
 from backend.db.models import (
@@ -30,7 +30,16 @@ from backend.db.models import (
     LoanApplicationORM,
     RiskAssessmentORM,
 )
+from backend.document_ai.service import (
+    GenAIServiceError,
+    analyze_document as analyze_document_content,
+)
 from backend.ml.predictor import predict_risk
+from backend.ocr.extractor import (
+    MAX_DOCUMENT_BYTES,
+    DocumentInputError,
+    TextExtractionError,
+)
 from backend.services.audit import record_audit_event, verify_audit_chain
 
 router = APIRouter(tags=["loans"])
@@ -158,9 +167,36 @@ async def upload_document(
     if not row:
         raise HTTPException(status_code=404, detail="Loan not found")
 
-    content = await file.read()
-    content_hash = hashlib.sha256(content).hexdigest()
+    content = await file.read(MAX_DOCUMENT_BYTES + 1)
+    if len(content) > MAX_DOCUMENT_BYTES:
+        raise HTTPException(status_code=422, detail="Documents must be 5 MB or smaller.")
+
     doc_id = f"doc_{uuid.uuid4().hex[:10]}"
+    try:
+        analysis = await run_in_threadpool(
+            analyze_document_content,
+            content=content,
+            filename=file.filename or "",
+            content_type=file.content_type,
+            loan_id=loan_id,
+            document_type=document_type,
+            expected_fields={
+                "monthly_income": row.monthly_income,
+                "requested_amount": row.requested_amount,
+                "tenure_months": row.tenure_months,
+            },
+            document_id=doc_id,
+        )
+    except DocumentInputError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except TextExtractionError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except GenAIServiceError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    content_hash = hashlib.sha256(content).hexdigest()
     # Stub CID until P3 IPFS adapter is merged
     cid = f"bafybeimock{content_hash[:38]}"
 
@@ -172,6 +208,7 @@ async def upload_document(
         content_hash=content_hash,
         filename=file.filename or "document.pdf",
         uploaded_by=user.user_id,
+        analysis_json=analysis.model_dump(mode="json"),
     )
     db.add(doc)
     row.document_ids = (row.document_ids or []) + [doc_id]
@@ -213,20 +250,12 @@ def analyze_document(
     )
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
-
-    # Mock P2 GenAI response until P2 service is merged
-    return DocumentIntelligenceResponse(
-        document_id=doc.document_id,
-        loan_id=loan_id,
-        document_type=doc.document_type,
-        extracted_fields={"declared_monthly_income": 5000.0},
-        evidence=[],
-        confidence=0.92,
-        missing_fields=[],
-        validation_status=ValidationStatus.VALID,
-        discrepancies=[],
-        summary="Mock document intelligence summary (awaiting P2 GenAI adapter).",
-    )
+    if not doc.analysis_json:
+        raise HTTPException(
+            status_code=409,
+            detail="Document analysis is unavailable; upload the document again to analyze it.",
+        )
+    return DocumentIntelligenceResponse.model_validate(doc.analysis_json)
 
 
 @router.post("/loans/{loan_id}/decision", response_model=LoanApplicationResponse)
