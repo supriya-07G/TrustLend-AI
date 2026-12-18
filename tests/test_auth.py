@@ -209,3 +209,14 @@ def test_email_api_providers_build_correct_requests(monkeypatch):
         assert "user@example.com" in str(sent[-1][2])
     monkeypatch.delenv("EMAIL_PROVIDER")
     assert mailer.delivery_channel() == "demo-inbox"
+
+
+def test_override_only_redirects_test_and_invalid_addresses(monkeypatch):
+    monkeypatch.setenv("OTP_DELIVERY_OVERRIDE", "presenter@gmail.com")
+    for fake in ["ananya.rao@borrower.demo", "x@foo.test", "a@example.com", "b@mail.example.org",
+                 "c@host.invalid", "d@box.local", "not-an-email", "e@nodot"]:
+        assert mailer.delivery_address(fake) == "presenter@gmail.com", fake
+    for real in ["someone@gmail.com", "officer@bank.co.in", "admin@trustlend.ai"]:
+        assert mailer.delivery_address(real) == real
+    monkeypatch.delenv("OTP_DELIVERY_OVERRIDE")
+    assert mailer.delivery_address("ananya.rao@borrower.demo") == "ananya.rao@borrower.demo"

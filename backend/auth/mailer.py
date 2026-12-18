@@ -8,14 +8,16 @@ Delivery, first match wins:
      the login page, clearly labelled as a simulation.
 EMAIL_FROM (or SMTP_FROM) sets the sender address.
 
-Demo accounts use fictional @*.demo addresses, so OTP_DELIVERY_OVERRIDE can redirect every
-code to one real inbox (for example the presenter's own email) during a live demo.
+Demo accounts use fictional @*.demo addresses. OTP_DELIVERY_OVERRIDE redirects mail for
+fake, test or invalid addresses only (.demo, .test, .example, .invalid, .local, example.com...)
+to one real inbox; real addresses always receive their own mail.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import smtplib
 import urllib.error
 import urllib.request
@@ -58,8 +60,27 @@ def _sender() -> str:
     return os.getenv("EMAIL_FROM") or os.getenv("SMTP_FROM") or os.getenv("SMTP_USER") or "onboarding@resend.dev"
 
 
+# Reserved / non-deliverable domains (RFC 2606 + RFC 6761) and our own fake demo domain.
+_TEST_TLDS = (".demo", ".test", ".example", ".invalid", ".localhost", ".local")
+_TEST_DOMAINS = ("example.com", "example.org", "example.net")
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+
+
+def is_test_address(email: str) -> bool:
+    """True for addresses that cannot or must not receive real mail."""
+    e = (email or "").strip().lower()
+    if not _EMAIL_RE.match(e):
+        return True
+    domain = e.rsplit("@", 1)[1]
+    return domain.endswith(_TEST_TLDS) or domain in _TEST_DOMAINS or any(domain.endswith("." + d) for d in _TEST_DOMAINS)
+
+
 def delivery_address(account_email: str) -> str:
-    return os.getenv("OTP_DELIVERY_OVERRIDE", "").strip() or account_email
+    """Real addresses get their own mail. Only fake/test/invalid ones go to OTP_DELIVERY_OVERRIDE."""
+    override = os.getenv("OTP_DELIVERY_OVERRIDE", "").strip()
+    if override and is_test_address(account_email):
+        return override
+    return account_email
 
 
 class DemoInbox:
