@@ -432,7 +432,13 @@ function App() {
                   e.preventDefault();
                   const d = Object.fromEntries(new FormData(e.currentTarget));
                   action("", {
-                    ...d,
+                    purpose: d.purpose,
+                    repayment_history: {
+                      on_time_payments: +d.on_time_payments,
+                      late_payments: +d.late_payments,
+                      existing_debt: +d.existing_debt,
+                      credit_history_months: +d.credit_history_months,
+                    },
                     requested_amount: +d.requested_amount,
                     monthly_income: +d.monthly_income,
                     tenure_months: +d.tenure_months,
@@ -445,19 +451,18 @@ function App() {
                     ["requested_amount", "Amount (₹)", "50000"],
                     ["monthly_income", "Monthly income (₹)", "45000"],
                     ["tenure_months", "Term (months)", "12"],
-                    [
-                      "repayment_history",
-                      "Repayment history",
-                      "12 on-time payments",
-                    ],
+                    ["on_time_payments", "On-time payments", "12"],
+                    ["late_payments", "Late payments", "0"],
+                    ["existing_debt", "Existing debt (₹)", "4000"],
+                    ["credit_history_months", "Credit history (months)", "24"],
                   ].map(([k, t, v], i) => (
                     <label key={k}>
                       {t}
                       <input
                         name={k}
                         required
-                        type={i > 0 && i < 4 ? "number" : "text"}
-                        min="1"
+                        type={i > 0 ? "number" : "text"}
+                        min={i > 3 ? 0 : 1}
                         max={i === 3 ? 120 : 100000000}
                         defaultValue={v}
                       />
@@ -484,7 +489,8 @@ function App() {
                     <h1>{money(loan.requested_amount)}</h1>
                     <p>
                       Monthly income {money(loan.monthly_income)} ·{" "}
-                      {loan.repayment_history}
+                      {loan.repayment_history.on_time_payments} on time,{" "}
+                      {loan.repayment_history.late_payments} late
                     </p>
                     {loan.reason && <p>Decision reason — {loan.reason}</p>}
                     {[

@@ -9,6 +9,26 @@ from backend.identity_proof.demo import issue, verify
 from backend.storage.ipfs import upload, retrieve
 from . import adapter
 
+import os
+import json
+from urllib.request import Request as P1Request, urlopen
+
+linked = os.getenv("P1_DEMO") == "1"
+
+
+def p1(role, path, data=None):
+    req = P1Request(
+        "http://127.0.0.1:8000/" + path,
+        data=json.dumps(data).encode() if data is not None else None,
+        headers={
+            "Authorization": f"Bearer demo-{role}-token",
+            "Content-Type": "application/json",
+        },
+    )
+    with urlopen(req, timeout=10) as res:
+        return json.load(res)
+
+
 app = FastAPI()
 loans = {}
 roles = ["borrower", "lender", "auditor", "admin"]
@@ -28,7 +48,14 @@ async def unavailable(request, exc):
 async def session(role: str):
     if role not in roles:
         raise HTTPException(400, "Unknown role")
-    return {"token": issue("demo-" + role, role)}
+    user = (
+        p1(role, "users/me")
+        if linked
+        else dict(user_id="demo-" + role, role=role, verified_identity=True)
+    )
+    if user["role"] != role or not user["verified_identity"]:
+        raise HTTPException(403)
+    return {"token": issue(user["user_id"], role)}
 
 
 @app.api_route("/{path:path}", methods=["GET", "POST"])
@@ -93,6 +120,8 @@ async def route(path: str, request: Request, authorization: str = Header("")):
             raise HTTPException(
                 422, "Check amount, income, repayment history and term."
             )
+        if linked:
+            key = p1(role, "loans", data)["loan_id"]
         l = dict(
             loan_id=key,
             borrower_id=actor,
@@ -164,15 +193,19 @@ async def route(path: str, request: Request, authorization: str = Header("")):
         if action == "assess":
             if not l["documents"]:
                 raise HTTPException(409, "Upload a PDF first")
-            l["risk"] = data = dict(
-                loan_id=key,
-                risk_category="MEDIUM",
-                risk_score=48,
-                model_name="Sample fixture",
-                model_version="demo",
-                top_factors=[],
-                explanation="Example only. Connect P1 for income and repayment history analysis.",
-                disclaimer="No model running in this harness.",
+            l["risk"] = data = (
+                p1(role, f"loans/{key}/risk-assessment", {})
+                if linked
+                else dict(
+                    loan_id=key,
+                    risk_category="MEDIUM",
+                    risk_score=48,
+                    model_name="Sample fixture",
+                    model_version="demo",
+                    top_factors=[],
+                    explanation="Example only. Connect P1 for income and repayment history analysis.",
+                    disclaimer="No model running in this harness.",
+                )
             )
             l["status"] = "UNDER_REVIEW"
         if action == "decision":

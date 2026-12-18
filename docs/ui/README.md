@@ -37,3 +37,11 @@ The uploaded notebooks have no outputs or embedded datasets. The local assessmen
 * TrustLend_borrower_risk.ipynb expects Home Credit application_train.csv. Its target is repayment difficulty. Preserve the training units for AMT_INCOME_TOTAL, AMT_CREDIT, AMT_ANNUITY, AMT_GOODS_PRICE and DAYS_EMPLOYED. Do not feed monthly INR directly into annual totals. Check available columns and the employment sentinel.
 * TrustLend_lender_risk.ipynb expects FDIC financial reports and failures joined by CERT, with FAILDATE relative to REPDTE. It estimates institutional failure within one year. Keep that separate from borrower risk.
 * Use only permitted data, trained artifacts from a trusted source, matching preprocessing, calibration and model version. Never commit Kaggle data, keys or personal records.
+
+## Optional P1 model mode
+
+Tested against the separate P1 backend at commit 31e660f. In a separate checkout and virtual environment install that backend's requirements, run python ml/train.py to generate a fresh synthetic model and start python -m uvicorn backend.main:app --port 8000. Use a fresh demo database. In the P3 terminal replace the API startup command with
+
+    P1_DEMO=1 python -m uvicorn backend.chain.demo:app --port 8013
+
+This verifies the demo subject via P1 /users/me, creates a P1 loan using structured repayment history and requests the P1 risk assessment under that loan ID. The fixture is disabled in this mode. This model is separate from both Kaggle notebooks. The P3 harness still manages documents, decisions, escrow and repayment locally. These later actions do not update P1's database. Do not retry a failed submission without checking P1 for an existing record.
