@@ -32,9 +32,11 @@ const labels = {
   disburse: "Funds released",
   repay: "Payment received",
 };
+const simulated = !import.meta.env.VITE_API_URL;
 const base = import.meta.env.VITE_API_URL || "/api";
 let token = "";
 async function api(path: string, data?: any) {
+  if (simulated) return (await import("./demo")).demoApi(path, data, token);
   const res = await fetch(base + "/" + path, {
     method: data === undefined ? "GET" : "POST",
     headers: {
@@ -123,7 +125,7 @@ function App() {
       D("");
       await refresh();
       go("Loan");
-      N("Confirmed on the local chain.");
+      N(simulated ? "Demo record updated." : "Confirmed on the local chain.");
     });
   }
   function check(tamper = false) {
@@ -135,7 +137,12 @@ function App() {
             ? "Tampering detected in the test copy. Original preserved."
             : "History mismatch. Request review.",
         );
-      else N("History verified against contract events.");
+      else
+        N(
+          simulated
+            ? "Simulated history check passed."
+            : "History verified against contract events.",
+        );
     });
   }
   const open = (x) => {
@@ -258,6 +265,12 @@ function App() {
         </div>
       </header>
       <main>
+        {simulated && (
+          <div className="simulation" role="note">
+            <b>Demo mode</b> Sample loans reset on reload. No real transactions
+            or blockchain checks.
+          </div>
+        )}
         {(busy || error || notice) && (
           <aside role="status" className={error ? "error" : ""}>
             {busy ? "Working…" : error || notice}
@@ -272,7 +285,9 @@ function App() {
                   <small>
                     <ShieldCheck />{" "}
                     {role
-                      ? "Signed demo identity · " + role
+                      ? (simulated
+                          ? "Demo workspace · "
+                          : "Signed demo identity · ") + role
                       : "Smart lending · Demo workspace"}
                   </small>
                   <h1>
