@@ -121,23 +121,31 @@ def _local_extraction(document_type: str, pages: list[PageText]) -> ModelExtract
     patterns = {
         "income_proof": {
             "monthly_income": r"(?:monthly\s+income|net\s+salary|salary)\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)",
+            "pay_period": r"pay\s+period\s*[:\-]\s*([^\n\r]+)",
         },
         "bank_statement": {
             "closing_balance": r"(?:closing|ending)\s+balance\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)",
+            "statement_period": r"statement\s+period\s*[:\-]\s*([^\n\r]+)",
         },
         "loan_agreement": {
             "loan_amount": r"(?:loan|principal)\s+amount\s*[:\-]?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)",
             "tenure_months": r"(?:tenure|term)\s*[:\-]?\s*(\d+)\s*(?:months?|mos?)",
         },
     }
+    numeric_fields = {"monthly_income", "closing_balance", "loan_amount"}
     fields: dict[str, Any] = {}
     evidence: list[EvidenceItem] = []
     for field, pattern in patterns[document_type].items():
         for page in pages:
             match = re.search(pattern, page.text, flags=re.IGNORECASE)
             if match:
-                raw_value = match.group(1).replace(",", "")
-                fields[field] = int(raw_value) if field == "tenure_months" else float(raw_value)
+                raw_value = match.group(1).strip()
+                if field == "tenure_months":
+                    fields[field] = int(raw_value.replace(",", ""))
+                elif field in numeric_fields:
+                    fields[field] = float(raw_value.replace(",", ""))
+                else:
+                    fields[field] = raw_value
                 evidence.append(
                     EvidenceItem(
                         field=field,
@@ -146,11 +154,19 @@ def _local_extraction(document_type: str, pages: list[PageText]) -> ModelExtract
                     )
                 )
                 break
+    matched_summary = (
+        "Matched from document text: "
+        + ", ".join(f"{k}={v}" for k, v in fields.items())
+        + ". "
+        if fields
+        else "No schema fields matched in the document text. "
+    )
     return ModelExtraction(
         extracted_fields=fields,
         evidence=evidence,
         confidence=0.5 if fields else 0.0,
         summary=(
+            f"{matched_summary}"
             "Grok is not configured; these are limited deterministic text matches only. "
             "Human review is required."
         ),
