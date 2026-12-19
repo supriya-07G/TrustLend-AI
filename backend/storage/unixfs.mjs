@@ -1,11 +1,12 @@
 import { unixfs } from "@helia/unixfs";
 import { FsBlockstore } from "blockstore-fs";
 import { CID } from "multiformats/cid";
+import { mkdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { buffer } from "node:stream/consumers";
-const store = new FsBlockstore(
-  fileURLToPath(new URL("./blocks", import.meta.url)),
-);
+const blocksDir = fileURLToPath(new URL("./blocks", import.meta.url));
+mkdirSync(blocksDir, { recursive: true });
+const store = new FsBlockstore(blocksDir);
 await store.open();
 const fs = unixfs({ blockstore: store });
 if (process.argv[2]) {

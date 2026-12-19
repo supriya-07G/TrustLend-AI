@@ -35,7 +35,7 @@ COPY sample_documents ./sample_documents
 COPY deployment/start.sh ./deployment/start.sh
 COPY --from=ui /ui/dist ./frontend/dist
 
-RUN rm -rf backend/storage/blocks && sed -i 's/\r$//' deployment/start.sh && chown -R appuser:appuser /app && chmod +x deployment/start.sh
+RUN rm -rf backend/storage/blocks && mkdir -p backend/storage/blocks && sed -i 's/\r$//' deployment/start.sh backend/storage/unixfs.mjs && chown -R appuser:appuser /app && chmod +x deployment/start.sh
 USER appuser
 
 ENV APP_ENV=demo ALLOW_DEMO_AUTH=true CHAIN_ENABLED=true IPFS_ENABLED=true \
